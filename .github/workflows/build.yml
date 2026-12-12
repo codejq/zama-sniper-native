@@ -269,12 +269,11 @@ jobs:
           for f in editor_settings-4.tres editor_settings-4.7.tres; do
             printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\n' "$ANDROID_HOME" "$java_home" > "$HOME/.config/godot/$f"
           done
-      - name: Import the project and install the Gradle build template
-        run: |
-          $GODOT --headless --path game --import
-          $GODOT --headless --path game --install-android-build-template
-          test -d game/android/build
+      - name: Import the project
+        timeout-minutes: 15
+        run: $GODOT --headless --path game --import
       - name: Export the signed app bundle
+        timeout-minutes: 45
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_ALIAS: ${{ secrets.ANDROID_KEYSTORE_ALIAS }}
@@ -292,7 +291,8 @@ jobs:
             sed -i '/^\[preset.4.options\]/,/^\[/ s/^package\/signed=true/package\/signed=false/' game/export_presets.cfg
           fi
           mkdir -p game/export/play
-          $GODOT --headless --path game --export-release "Android Play" export/play/ZamaSniper.aab 2>&1 | tail -30
+          # --install-android-build-template only works together with an export command.
+          $GODOT --headless --path game --install-android-build-template --export-release "Android Play" export/play/ZamaSniper.aab 2>&1 | tail -60
           rm -f "$RUNNER_TEMP/release.keystore"
           test -s game/export/play/ZamaSniper.aab
       - name: Check the app bundle
