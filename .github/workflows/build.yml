@@ -33,10 +33,12 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install Ninja
         run: sudo apt-get update && sudo apt-get install -y ninja-build
-      - name: Linux release
+      - name: Linux debug (used by the editor and the smoke test) and release
         run: |
-          cmake --preset linux-release
-          cmake --build --preset linux-release -j4
+          for p in linux-debug linux-release; do
+            cmake --preset "$p"
+            cmake --build --preset "$p" -j4
+          done
       - name: Android arm64 debug and release
         run: |
           unset CC CXX
@@ -151,7 +153,7 @@ jobs:
         run: $GODOT --headless --path game --import
       - name: Smoke test (native library loads, audio renders)
         run: |
-          $GODOT --headless --path game -- --sound-test="$RUNNER_TEMP/sound-test.wav" | tail -n 20
+          timeout 300 $GODOT --headless --path game -- --sound-test="$RUNNER_TEMP/sound-test.wav" | tail -n 20
           test -s "$RUNNER_TEMP/sound-test.wav"
       - name: Export Linux and Windows
         run: |
@@ -212,7 +214,7 @@ jobs:
         run: brew install ninja || true
       - name: Native library (iOS arm64)
         run: |
-          cmake --preset ios-arm64-release
+          cmake --preset ios-arm64-release -DCMAKE_OSX_SYSROOT="$(xcrun --sdk iphoneos --show-sdk-path)"
           cmake --build --preset ios-arm64-release -j4
           ls -la game/bin
       - name: Install Godot
