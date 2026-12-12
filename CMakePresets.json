@@ -51,6 +51,35 @@
       "generator": "Ninja",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "GODOTCPP_TARGET": "template_debug" },
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" }
+    },
+    {
+      "name": "linux-release",
+      "displayName": "Linux x64 – release export",
+      "inherits": "base",
+      "generator": "Ninja",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "GODOTCPP_TARGET": "template_release" },
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" }
+    },
+    {
+      "name": "ios-arm64-debug",
+      "displayName": "iOS arm64 – debug (on a Mac with Xcode)",
+      "inherits": "base",
+      "generator": "Ninja",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "GODOTCPP_TARGET": "template_debug",
+        "CMAKE_SYSTEM_NAME": "iOS",
+        "CMAKE_OSX_ARCHITECTURES": "arm64",
+        "CMAKE_OSX_SYSROOT": "iphoneos",
+        "CMAKE_OSX_DEPLOYMENT_TARGET": "14.0"
+      },
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" }
+    },
+    {
+      "name": "ios-arm64-release",
+      "displayName": "iOS arm64 – release (on a Mac with Xcode)",
+      "inherits": "ios-arm64-debug",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "GODOTCPP_TARGET": "template_release" }
     }
   ],
   "buildPresets": [
@@ -58,6 +87,9 @@
     { "name": "windows-release", "configurePreset": "windows-release" },
     { "name": "android-arm64-debug", "configurePreset": "android-arm64-debug" },
     { "name": "android-arm64-release", "configurePreset": "android-arm64-release" },
-    { "name": "linux-debug", "configurePreset": "linux-debug" }
+    { "name": "linux-debug", "configurePreset": "linux-debug" },
+    { "name": "linux-release", "configurePreset": "linux-release" },
+    { "name": "ios-arm64-debug", "configurePreset": "ios-arm64-debug" },
+    { "name": "ios-arm64-release", "configurePreset": "ios-arm64-release" }
   ]
 }

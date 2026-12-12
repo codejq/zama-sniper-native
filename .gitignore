@@ -8,6 +8,8 @@
 /game/bin/*.lib
 /game/bin/*.ilk
 /game/bin/*.framework/
+/game/bin/*.dylib
+/game/bin/*.xcframework/
 # Godot
 /game/.godot/
 /game/export/

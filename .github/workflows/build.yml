@@ -1,0 +1,280 @@
+# Builds the native C++ library for every platform, then exports playable builds
+# with Godot. Everything builds unsigned unless the signing secrets listed in the
+# README ("Building in GitHub Actions") are set on the repository.
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GODOT_VERSION: "4.7.2"
+  GODOT_TAG: "4.7.2-stable"
+  GODOT_TEMPLATES_DIR: "4.7.2.stable"
+
+jobs:
+  native-linux:
+    name: Native library (Linux, Android)
+    runs-on: ubuntu-24.04
+    env:
+      CC: clang
+      CXX: clang++
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: Linux release
+        run: |
+          cmake --preset linux-release
+          cmake --build --preset linux-release -j4
+      - name: Android arm64 debug and release
+        run: |
+          unset CC CXX
+          test -n "$ANDROID_NDK_ROOT" || export ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
+          echo "Using NDK at $ANDROID_NDK_ROOT"
+          for p in android-arm64-debug android-arm64-release; do
+            cmake --preset "$p"
+            cmake --build --preset "$p" -j4
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-linux-android
+          path: game/bin/*.so
+          if-no-files-found: error
+
+  native-windows:
+    name: Native library (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - uses: seanmiddleditch/gha-setup-ninja@v5
+      - name: Windows release
+        run: |
+          cmake --preset windows-release
+          cmake --build --preset windows-release -j4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-windows
+          path: game/bin/*.dll
+          if-no-files-found: error
+
+  godot-templates:
+    name: Fetch Godot export templates
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Restore cached templates
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: templates
+          key: godot-templates-${{ env.GODOT_TAG }}-v1
+      - name: Download and trim templates
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL -o templates.tpz \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_TAG}/Godot_v${GODOT_TAG}_export_templates.tpz"
+          unzip -q templates.tpz \
+            templates/version.txt \
+            templates/linux_release.x86_64 \
+            templates/windows_release_x86_64.exe \
+            templates/android_debug.apk \
+            templates/android_release.apk \
+            templates/ios.zip
+          rm templates.tpz
+          ls -la templates
+      - uses: actions/upload-artifact@v4
+        with:
+          name: godot-templates
+          path: templates
+          retention-days: 1
+
+  export:
+    name: Export Linux, Windows and Android
+    needs: [native-linux, native-windows, godot-templates]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-*
+          path: game/bin
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: godot-templates
+          path: ${{ runner.temp }}/templates
+      - name: Install Godot
+        run: |
+          curl -fsSL -o godot.zip \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_TAG}/Godot_v${GODOT_TAG}_linux.x86_64.zip"
+          unzip -q godot.zip -d "$RUNNER_TEMP/godot"
+          echo "GODOT=$RUNNER_TEMP/godot/Godot_v${GODOT_TAG}_linux.x86_64" >> "$GITHUB_ENV"
+          dest="$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATES_DIR}"
+          mkdir -p "$dest"
+          cp "$RUNNER_TEMP"/templates/* "$dest/"
+          ls game/bin
+      - name: Android SDK and debug keystore
+        run: |
+          java_home="${JAVA_HOME_17_X64:-$JAVA_HOME}"
+          mkdir -p "$HOME/.config/godot"
+          for f in editor_settings-4.tres editor_settings-4.7.tres; do
+            cat > "$HOME/.config/godot/$f" <<SETTINGS
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/java_sdk_path = "$java_home"
+          SETTINGS
+          done
+          "$java_home/bin/keytool" -genkeypair -keystore "$RUNNER_TEMP/debug.keystore" \
+            -storepass android -keypass android -alias androiddebugkey \
+            -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          {
+            echo "GODOT_ANDROID_KEYSTORE_DEBUG_PATH=$RUNNER_TEMP/debug.keystore"
+            echo "GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey"
+            echo "GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android"
+          } >> "$GITHUB_ENV"
+      - name: Import project
+        run: $GODOT --headless --path game --import
+      - name: Smoke test (native library loads, audio renders)
+        run: |
+          $GODOT --headless --path game -- --sound-test="$RUNNER_TEMP/sound-test.wav" | tail -n 20
+          test -s "$RUNNER_TEMP/sound-test.wav"
+      - name: Export Linux and Windows
+        run: |
+          mkdir -p game/export/linux game/export/windows
+          $GODOT --headless --path game --export-release "Linux" export/linux/ZamaSniper.x86_64
+          $GODOT --headless --path game --export-release "Windows Desktop" export/windows/ZamaSniper.exe
+          test -s game/export/linux/ZamaSniper.x86_64
+          test -s game/export/windows/ZamaSniper.exe
+      - name: Export Android (debug APK)
+        run: |
+          mkdir -p game/export/android
+          $GODOT --headless --path game --export-debug "Android" export/android/ZamaSniper-debug.apk
+          test -s game/export/android/ZamaSniper-debug.apk
+      - name: Export Android (release APK)
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_ALIAS: ${{ secrets.ANDROID_KEYSTORE_ALIAS }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_ALIAS" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            export GODOT_ANDROID_KEYSTORE_RELEASE_PATH="$RUNNER_TEMP/release.keystore"
+            export GODOT_ANDROID_KEYSTORE_RELEASE_USER="$KEYSTORE_ALIAS"
+            export GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD="$KEYSTORE_PASSWORD"
+            out=export/android/ZamaSniper-release.apk
+          else
+            echo "::notice::No Android release keystore secrets, so the release APK is unsigned."
+            sed -i 's/^package\/signed=true/package\/signed=false/' game/export_presets.cfg
+            out=export/android/ZamaSniper-release-unsigned.apk
+          fi
+          $GODOT --headless --path game --export-release "Android" "$out"
+          test -s "game/$out"
+          rm -f "$RUNNER_TEMP/release.keystore"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ZamaSniper-linux
+          path: game/export/linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ZamaSniper-windows
+          path: game/export/windows
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ZamaSniper-android
+          path: game/export/android/*.apk
+
+  ios:
+    name: Build iOS (unsigned unless secrets are set)
+    needs: [godot-templates]
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: godot-templates
+          path: ${{ runner.temp }}/templates
+      - name: Install Ninja
+        run: brew install ninja || true
+      - name: Native library (iOS arm64)
+        run: |
+          cmake --preset ios-arm64-release
+          cmake --build --preset ios-arm64-release -j4
+          ls -la game/bin
+      - name: Install Godot
+        run: |
+          curl -fsSL -o godot.zip \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_TAG}/Godot_v${GODOT_TAG}_macos.universal.zip"
+          unzip -q godot.zip -d "$RUNNER_TEMP/godot"
+          echo "GODOT=$RUNNER_TEMP/godot/Godot.app/Contents/MacOS/Godot" >> "$GITHUB_ENV"
+          dest="$HOME/Library/Application Support/Godot/export_templates/${GODOT_TEMPLATES_DIR}"
+          mkdir -p "$dest"
+          cp "$RUNNER_TEMP/templates/ios.zip" "$RUNNER_TEMP/templates/version.txt" "$dest/"
+      - name: Export Xcode project
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -n "$APPLE_TEAM_ID" ]; then
+            sed -i '' "s/^application\/app_store_team_id=.*/application\/app_store_team_id=\"$APPLE_TEAM_ID\"/" game/export_presets.cfg
+          fi
+          "$GODOT" --headless --path game --import
+          mkdir -p game/export/ios
+          "$GODOT" --headless --path game --export-release "iOS" export/ios/ZamaSniper.ipa
+          ls -la game/export/ios
+      - name: Compile with Xcode (unsigned)
+        working-directory: game/export/ios
+        run: |
+          xcodebuild -list -project ZamaSniper.xcodeproj
+          xcodebuild -project ZamaSniper.xcodeproj -scheme ZamaSniper -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build | tail -n 40
+          app=$(find build/Build/Products -name '*.app' -maxdepth 3 | head -n 1)
+          mkdir -p Payload && cp -R "$app" Payload/
+          zip -qry ZamaSniper-unsigned.ipa Payload
+      - name: Signed archive (only when the Apple secrets are set)
+        working-directory: game/export/ios
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          IOS_P12_BASE64: ${{ secrets.IOS_P12_BASE64 }}
+          IOS_P12_PASSWORD: ${{ secrets.IOS_P12_PASSWORD }}
+          IOS_PROVISION_PROFILE_BASE64: ${{ secrets.IOS_PROVISION_PROFILE_BASE64 }}
+        run: |
+          if [ -z "$APPLE_TEAM_ID" ] || [ -z "$IOS_P12_BASE64" ] || [ -z "$IOS_PROVISION_PROFILE_BASE64" ]; then
+            echo "::notice::No Apple signing secrets, so only the unsigned iOS build was made."
+            exit 0
+          fi
+          kc="$RUNNER_TEMP/build.keychain-db"
+          security create-keychain -p ci "$kc"
+          security set-keychain-settings -lut 3600 "$kc"
+          security unlock-keychain -p ci "$kc"
+          echo "$IOS_P12_BASE64" | base64 -d > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$IOS_P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k ci "$kc"
+          security list-keychains -d user -s "$kc" login.keychain
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          echo "$IOS_PROVISION_PROFILE_BASE64" | base64 -d > "$HOME/Library/MobileDevice/Provisioning Profiles/ci.mobileprovision"
+          xcodebuild -project ZamaSniper.xcodeproj -scheme ZamaSniper -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -archivePath build/ZamaSniper.xcarchive \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" archive
+          rm -f "$RUNNER_TEMP/cert.p12"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ZamaSniper-ios
+          path: |
+            game/export/ios/ZamaSniper-unsigned.ipa
+            game/export/ios/build/ZamaSniper.xcarchive
+          if-no-files-found: warn
