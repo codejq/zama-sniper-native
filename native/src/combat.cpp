@@ -299,13 +299,14 @@ void ZamaGame::melee_attack(const Vector3 &pos, const Vector3 &fwd) {
 		if (score < best) { best = score; target = r; }
 	}
 	if (!target) {
-		sound().burst(0.09f, 0.05f, 2200.0f, 0.7f);   // a swish
+		sound().knife_swing();
 		return;
 	}
 	bool unaware = target->awareness < 0.35f;
 	float damage = target->boss ? 90.0f : (target->is_soldier() || target->commander ? (unaware ? 1000.0f : 160.0f) : (unaware ? 1000.0f : 120.0f));
 	fx_.spark(target->chest(), target->is_soldier());
-	sound().impact(2);
+	sound().knife_swing();
+	sound().knife_hit(!target->is_soldier());
 	bool killed = target->take_hit(1.0f * target->scale, damage);
 	ai_.on_robot_hit(target, player_->eye_position(), killed);
 	if (killed) {
@@ -337,6 +338,7 @@ void ZamaGame::throw_grenade(const Vector3 &from, const Vector3 &vel) {
 	add_child(p.mesh);
 	p.mesh->set_global_position(from);
 	projectiles_.push_back(p);
+	sound().grenade_throw();
 }
 
 void ZamaGame::enemy_rocket(const Vector3 &from, const Vector3 &to) {
@@ -356,7 +358,7 @@ void ZamaGame::enemy_rocket(const Vector3 &from, const Vector3 &to) {
 	add_child(p.mesh);
 	p.mesh->set_global_position(from);
 	projectiles_.push_back(p);
-	sound().cannon(from);
+	sound().rocket_launch(from);
 }
 
 void ZamaGame::step_projectiles(float delta) {
@@ -380,12 +382,14 @@ void ZamaGame::step_projectiles(float delta) {
 			if (!hit.is_empty()) {
 				Vector3 n = hit["normal"];
 				Vector3 at = hit["position"];
+				if (p.vel.length() > 1.5f) sound().grenade_bounce(at, p.vel.length() / 12.0f);
 				p.vel = (p.vel - n * 2.0f * p.vel.dot(n)) * 0.4f;
 				next = at + n * 0.08f;
 			}
 			float g = world_->ground(next.x, next.z).y + 0.07f;
 			if (next.y < g) {
 				next.y = g;
+				if (std::abs(p.vel.y) > 1.5f) sound().grenade_bounce(next, std::abs(p.vel.y) / 10.0f);
 				p.vel.y = std::abs(p.vel.y) * 0.3f;
 				p.vel.x *= 0.6f;
 				p.vel.z *= 0.6f;

@@ -42,6 +42,7 @@ struct TouchState {
 	bool melee = false;           // edge
 	bool grenade = false;         // edge
 	bool interact = false;        // edge (enter / leave a vehicle, plant a charge)
+	bool brake = false;           // held: the vehicle's handbrake
 	bool active = false;          // any touch input seen this session
 };
 

@@ -301,7 +301,8 @@ void Hud::_draw() {
 		if (const Vehicle *v = vs.current()) {
 			const VehicleSpec &spec = vehicle_spec(v->kind);
 			float w = 260 * ui, x = (size.x - w) * 0.5f, y = size.y - 64 * ui;
-			draw_string(font, Vector2(0, y - 8 * ui), vformat(U("%s · %d km/h"), spec.name, int(std::abs(v->speed) * 3.6f)), HORIZONTAL_ALIGNMENT_CENTER, size.x, int(16 * ui), Color(1, 1, 1, 0.9f));
+			String gear = v->speed < -0.5f ? String("R") : vformat("%d", v->gear);
+			draw_string(font, Vector2(0, y - 8 * ui), vformat(U("%s · %d km/h · gear %s"), spec.name, int(std::abs(v->speed) * 3.6f), gear), HORIZONTAL_ALIGNMENT_CENTER, size.x, int(16 * ui), Color(1, 1, 1, 0.9f));
 			draw_rect(Rect2(x, y, w, 8 * ui), Color(0, 0, 0, 0.5f));
 			float hv = std::clamp(v->health / spec.health, 0.0f, 1.0f);
 			draw_rect(Rect2(x, y, w * hv, 8 * ui), hv > 0.35f ? Color(0.55f, 0.8f, 1.0f) : Color(1.0f, 0.35f, 0.25f));
@@ -309,7 +310,7 @@ void Hud::_draw() {
 				draw_rect(Rect2(x, y + 12 * ui, w, 4 * ui), Color(0, 0, 0, 0.5f));
 				draw_rect(Rect2(x, y + 12 * ui, w * std::clamp(v->heat, 0.0f, 1.0f), 4 * ui), v->overheated ? Color(1.0f, 0.3f, 0.2f) : Color(1.0f, 0.7f, 0.3f));
 			}
-			String help = p->using_gamepad() ? String("RT gun   A brake   D-pad right get out") : String("W/S drive   A/D steer   Space brake   Click gun   E get out");
+			String help = p->using_gamepad() ? String("RT gun   A handbrake   D-pad right get out") : String("W/S drive   A/D steer   Space handbrake   Click gun   E get out");
 			draw_string(font, Vector2(0, y + 34 * ui), help, HORIZONTAL_ALIGNMENT_CENTER, size.x, int(12 * ui), Color(1, 1, 1, 0.55f));
 		} else if (const Vehicle *n = vs.nearby()) {
 			String prompt = vformat(p->using_gamepad() ? "D-pad right: drive the %s" : "E: drive the %s", vehicle_spec(n->kind).name);

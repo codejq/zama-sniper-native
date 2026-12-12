@@ -385,6 +385,13 @@ void ZamaGame::_exit_tree() {
 void ZamaGame::_ready() {
 	block_accessibility_shortcuts(true);
 	parse_args();
+	for (const String &a : OS::get_singleton()->get_cmdline_user_args()) {
+		if (a.begins_with("--sound-test=")) {
+			sound().render_test(a.get_slice("=", 1));
+			get_tree()->quit();
+			return;
+		}
+	}
 	setup_input();
 	// No usable graphics card and Forward+ on a software Vulkan driver: switch to
 	// the OpenGL compatibility renderer (much faster on the processor) and restart.
@@ -450,6 +457,20 @@ void ZamaGame::_ready() {
 	player_->set_name("Player");
 	add_child(player_);
 	sound().setup(this);
+	{
+		// How shots ring in this world: reverb, hill echo, delay of the first echo.
+		const float space[LEVEL_COUNT][3] = {
+			{ 0.45f, 0.6f, 0.45f },   // Green Valley: open hills
+			{ 0.4f, 0.85f, 0.38f },   // Dust Ridge: bare canyon walls
+			{ 0.55f, 0.9f, 0.6f },    // Frost Pass: mountains, long echo
+			{ 0.35f, 0.3f, 0.5f },    // Marsh Delta: soft, wet, damped
+			{ 0.6f, 0.45f, 0.5f },    // Autumn Highlands: forest
+			{ 0.4f, 0.7f, 0.42f },    // Ash Wastes: rock
+			{ 0.75f, 0.55f, 0.18f },  // Iron Citadel: walls and streets, quick slaps
+		};
+		const float *sp = space[std::clamp(Levels::current_index(), 0, LEVEL_COUNT - 1)];
+		sound().set_space(sp[0], sp[1], sp[2]);
+	}
 	player_->setup(this, &touch_, q_->view_distance);
 	player_->set_global_position(world_->player_start());
 	apply_loadout();
@@ -852,7 +873,7 @@ void ZamaGame::player_hit(Object *collider, const Vector3 &pos, float distance, 
 	if (mission_.hit(collider, pos, body_damage)) {
 		// An enemy installation (fuel depot): it takes the round.
 		fx_.spark(pos, false);
-		sound().impact(1);
+		sound().impact(1, true);
 		run_.hits++;
 		hit_marker_ = 0.2f;
 		hit_marker_kill_ = false;
@@ -864,7 +885,7 @@ void ZamaGame::player_hit(Object *collider, const Vector3 &pos, float distance, 
 		bool head = r->is_head_height(height);
 		fx_.spark(pos, false);
 		bool killed = r->take_hit(height, head ? head_damage : body_damage);
-		sound().impact(head ? 2 : 1);
+		sound().impact(head ? 2 : 1, !r->is_soldier());
 		if (killed) {
 			if (r->is_soldier()) sound().soldier_down(r->chest());
 			else sound().robot_down(r->chest());
@@ -889,7 +910,7 @@ void ZamaGame::player_hit(Object *collider, const Vector3 &pos, float distance, 
 		fx_.spark(pos, false);
 		run_.hits++;
 		float armour = body_damage >= 60.0f ? 100.0f : (body_damage >= 30.0f ? 25.0f : 5.0f);
-		sound().impact(1);
+		sound().armour_hit(pos);
 		if (tanks_.damage(*t, armour, player_->get_global_position())) {
 			show_message(vformat(U("TANK DESTROYED · %d m · %d tanks left"), int(distance), tanks_.alive()), 2.5f);
 			on_tank_kill(cause, distance);

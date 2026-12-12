@@ -58,6 +58,98 @@ void Sound::setup(Node *parent) {
 	voices_.reserve(MAX_VOICES);
 	wind_.set(Filter::Low, 600.0f, 0.7f, rate_);
 	leaves_.set(Filter::Band, 3200.0f, 0.9f, rate_);
+	build_bank(rate_);
+	reverb_.init(rate_);
+	engine_ = EngineState();
+}
+
+// ---- Reverb and echo for the action sounds ----
+// A small Schroeder reverb (8 damped combs, 4 all-passes, as in Freeverb) for the
+// air around the shot, and a stereo hill echo: a long low-passed delay with a
+// little feedback, so a rifle shot rolls away across the valley.
+
+void Sound::Reverb::init(float rate) {
+	const int combs[8] = { 1116, 1188, 1277, 1356, 1139, 1211, 1300, 1379 };   // 4 left, 4 right
+	const int aps[4] = { 556, 441, 579, 464 };
+	float k = rate / 44100.0f;
+	for (int i = 0; i < 8; i++) { comb[i].assign(size_t(combs[i] * k), 0.0f); comb_i[i] = 0; comb_z[i] = 0; }
+	for (int i = 0; i < 4; i++) { ap[i].assign(size_t(aps[i] * k), 0.0f); ap_i[i] = 0; }
+	echo_l.assign(size_t(rate * 1.6f), 0.0f);
+	echo_r.assign(size_t(rate * 1.6f), 0.0f);
+	echo_i = 0;
+	if (echo_dl <= 0) { echo_dl = int(rate * 0.42f); echo_dr = int(rate * 0.57f); }
+}
+
+void Sound::Reverb::run(float in, float &l, float &r) {
+	if (comb[0].empty()) return;
+	float x = in * 0.015f;
+	float out[2] = { 0, 0 };
+	for (int c = 0; c < 8; c++) {
+		std::vector<float> &b = comb[c];
+		float y = b[comb_i[c]];
+		comb_z[c] = y * (1.0f - damp) + comb_z[c] * damp;
+		b[comb_i[c]] = x + comb_z[c] * room;
+		if (++comb_i[c] >= int(b.size())) comb_i[c] = 0;
+		out[c / 4] += y;
+	}
+	for (int side = 0; side < 2; side++) {
+		for (int a = side * 2; a < side * 2 + 2; a++) {
+			std::vector<float> &b = ap[a];
+			float bo = b[ap_i[a]];
+			float y = -out[side] + bo;
+			b[ap_i[a]] = out[side] + bo * 0.5f;
+			if (++ap_i[a] >= int(b.size())) ap_i[a] = 0;
+			out[side] = y;
+		}
+	}
+	// Hill echo: each repeat duller and quieter, bouncing between the sides.
+	int n = int(echo_l.size());
+	int il = echo_i - echo_dl, ir = echo_i - echo_dr;
+	if (il < 0) il += n;
+	if (ir < 0) ir += n;
+	float el = echo_l[il], er = echo_r[ir];
+	echo_zl += (el - echo_zl) * 0.25f;
+	echo_zr += (er - echo_zr) * 0.25f;
+	echo_l[echo_i] = in * 0.5f + echo_zr * 0.38f;
+	echo_r[echo_i] = in * 0.5f + echo_zl * 0.38f;
+	if (++echo_i >= n) echo_i = 0;
+	l += out[0] * wet + echo_zl * echo;
+	r += out[1] * wet + echo_zr * echo;
+}
+
+void Sound::set_space(float reverb, float echo, float echo_delay) {
+	reverb_.room = 0.70f + 0.18f * std::clamp(reverb, 0.0f, 1.0f);
+	reverb_.wet = 0.18f + 0.3f * std::clamp(reverb, 0.0f, 1.0f);
+	reverb_.echo = 0.55f * std::clamp(echo, 0.0f, 1.0f);
+	echo_delay = std::clamp(echo_delay, 0.12f, 0.9f);
+	reverb_.echo_dl = int(rate_ * echo_delay);
+	reverb_.echo_dr = int(rate_ * echo_delay * 1.37f);
+}
+
+void Sound::play(Sfx s, float gain, float pitch, float pan, float delay, float cutoff, float send) {
+	if (gain <= 0.001f) return;
+	Voice v;
+	v.noise = false;
+	v.sample = &sfx_take(s, std::rand() % sfx_takes(s));
+	if (v.sample->size() < 2) return;
+	v.delay = int(delay * rate_);
+	v.gain = gain;
+	v.step = std::max(0.25f, pitch);
+	v.length = int(float(v.sample->size()) / v.step) + 1;
+	v.lp_a = cutoff > 0 ? 1.0f - std::exp(-PI2 * std::min(cutoff, rate_ * 0.45f) / rate_) : 1.0f;
+	v.send = send;
+	push(v, pan);
+}
+
+void Sound::play_at(Sfx s, const Vector3 &at, float gain, float reference, float pitch, float send) {
+	float d = distance_to(at);
+	float g = gain / (1.0f + std::max(0.0f, d - 2.0f) / reference);
+	if (g < 0.004f) return;
+	// Air soaks up the high end: a far shot is a dull thud, a near one a crack.
+	float cutoff = d < 6.0f ? 0.0f : std::clamp(18000.0f * std::exp(-d / 70.0f), 500.0f, 18000.0f);
+	float delay = std::min(0.7f, d / 343.0f);
+	float wet = std::clamp(send + d / 220.0f, 0.0f, 0.9f);
+	play(s, g, pitch, pan_of(at), delay, cutoff, wet);
 }
 
 void Sound::push(Voice &v, float pan) {
@@ -101,8 +193,8 @@ void Sound::tone(float frequency, float duration, float gain, Wave wave, float s
 }
 
 void Sound::update(float time) {
-	if (playback_.is_null()) return;
-	int frames = playback_->get_frames_available();
+	if (playback_.is_null() && !capture_) return;
+	int frames = capture_ ? capture_frames_ : playback_->get_frames_available();
 	if (frames <= 0) return;
 	wind_time_ = time;
 	// Wind colour and strength wander slowly; gusts come and go.
@@ -115,15 +207,50 @@ void Sound::update(float time) {
 	PackedVector2Array out;
 	out.resize(frames);
 	Vector2 *w = out.ptrw();
+	const bool engine_live = engine_.on || engine_.level > 0.0005f;
+	if (engine_live) {
+		// Filters follow the revs once a buffer: the exhaust note rises with rpm.
+		EngineState &e = engine_;
+		float rn = std::clamp((e.rpm - 700.0f) / 5000.0f, 0.0f, 1.0f);
+		float base = e.kind == EngineKind::Truck ? 70.0f : (e.kind == EngineKind::Bike ? 140.0f : 95.0f);
+		e.exhaust.set(Filter::Band, base * (1.0f + rn * 1.6f), e.kind == EngineKind::Truck ? 2.2f : 3.0f, rate_);
+		e.body.set(Filter::Low, base * 3.0f * (1.0f + rn * 1.4f), 0.8f, rate_);
+		e.mech.set(Filter::Band, e.kind == EngineKind::Truck ? 520.0f : 760.0f * (1.0f + rn * 0.5f), 1.6f, rate_);
+		e.intake.set(Filter::Band, 1400.0f + rn * 1600.0f, 0.8f, rate_);
+		e.gravel.set(Filter::Band, 900.0f, 0.6f, rate_);
+		e.roll.set(Filter::Low, 160.0f + e.speed * 6.0f, 0.7f, rate_);
+		e.rush.set(Filter::Band, 700.0f + e.speed * 25.0f, 0.5f, rate_);
+	}
 	for (int i = 0; i < frames; i++) {
 		float l = 0, r = 0;
 		float n = noise(wind_seed_);
 		float wv = wind_.run(n) * wind_gain + leaves_.run(n) * leaf_gain;
 		l += wv;
 		r += wv;
+		float send = 0;
+		if (engine_live) {
+			float es = engine_sample(noise(engine_.seed));
+			l += es;
+			r += es;
+		}
 		for (Voice &v : voices_) {
 			if (v.delay > 0) { v.delay--; continue; }
 			if (v.age >= v.length) continue;
+			if (v.sample) {
+				const std::vector<float> &d = *v.sample;
+				int i0 = int(v.pos);
+				if (i0 + 1 >= int(d.size())) { v.age = v.length; continue; }
+				float f = v.pos - float(i0);
+				float s = d[i0] + (d[i0 + 1] - d[i0]) * f;
+				v.pos += v.step;
+				v.lp_z += (s - v.lp_z) * v.lp_a;
+				s = v.lp_z * v.gain;
+				l += s * v.pan_l;
+				r += s * v.pan_r;
+				send += s * v.send;
+				v.age++;
+				continue;
+			}
 			float env = v.env;
 			v.env *= v.k;
 			float s;
@@ -145,6 +272,7 @@ void Sound::update(float time) {
 			r += s * v.pan_r;
 			v.age++;
 		}
+		reverb_.run(send, l, r);
 		// Master level and a soft compressor/limiter, like the browser game's.
 		l *= 0.7f * comp_;
 		r *= 0.7f * comp_;
@@ -154,7 +282,8 @@ void Sound::update(float time) {
 		if (muted_) l = r = 0;
 		w[i] = Vector2(std::tanh(l), std::tanh(r));
 	}
-	playback_->push_buffer(out);
+	if (capture_) capture_->append_array(out);
+	else playback_->push_buffer(out);
 	voices_.erase(std::remove_if(voices_.begin(), voices_.end(), [](const Voice &v) { return v.delay <= 0 && v.age >= v.length; }), voices_.end());
 }
 
@@ -168,56 +297,53 @@ float Sound::pan_of(const Vector3 &at) const {
 float Sound::distance_to(const Vector3 &at) const { return (at - listener_.origin).length(); }
 
 // ---- The player ----
+// Small random pitch and level changes keep repeated shots from sounding canned.
+
+namespace {
+float vary(float amount) { return 1.0f + (frand() * 2.0f - 1.0f) * amount; }
+} // namespace
 
 void Sound::rifle_shot() {
-	burst(0.08f, 1.4f, 2600, 0.5f, Filter::High);
-	burst(0.45f, 1.1f, 180, 0.6f, Filter::Low);
-	tone(90, 0.35f, 0.8f, Wave::Sine, 40);
-	// Rolling echo off the hills.
-	for (int e = 1; e <= 3; e++) burst(0.6f, 0.25f / e, 400, 0.5f, Filter::Low, 0.35f * e, e % 2 == 0 ? -0.4f : 0.4f);
+	play(Sfx::Rifle, 1.0f * vary(0.05f), vary(0.03f), 0, 0, 0, 0.55f);
 }
 
-void Sound::bolt() {
-	// The quick bolt: three clicks inside the 0.3 s cycle.
-	burst(0.04f, 0.3f, 3200, 4, Filter::Band, 0.08f);
-	burst(0.04f, 0.26f, 2400, 4, Filter::Band, 0.16f);
-	burst(0.035f, 0.26f, 3600, 5, Filter::Band, 0.24f);
-}
+void Sound::bolt() { play(Sfx::Bolt, 0.42f, vary(0.03f), 0.15f, 0.12f, 0, 0.05f); }
 
 void Sound::reload(float seconds) {
-	const float at[4] = { 0.08f, 0.33f, 0.55f, 0.85f };
-	const float f[4] = { 2600, 1800, 3000, 2200 };
-	for (int i = 0; i < 4; i++) burst(0.06f, 0.35f, f[i], 4, Filter::Band, at[i] * seconds);
+	play(Sfx::MagOut, 0.4f, vary(0.03f), 0.2f, 0.1f * seconds, 0, 0.04f);
+	play(Sfx::MagIn, 0.5f, vary(0.03f), 0.2f, 0.55f * seconds, 0, 0.04f);
+	play(Sfx::Charge, 0.45f, vary(0.03f), 0.15f, 0.8f * seconds, 0, 0.04f);
 }
 
 void Sound::dry_fire() { burst(0.03f, 0.3f, 4200, 6); }
 
 void Sound::gun_shot(int gun) {
 	switch (gun) {
-		case 0: // carbine: a short, sharp crack
-			burst(0.05f, 0.9f, 3200, 0.6f, Filter::High);
-			burst(0.16f, 0.6f, 420, 0.8f, Filter::Low);
-			burst(0.4f, 0.08f, 400, 0.5f, Filter::Low, 0.3f, 0.3f);
+		case 0: play(Sfx::Carbine, 0.85f * vary(0.06f), vary(0.03f), 0, 0, 0, 0.45f); break;
+		case 1: play(Sfx::Smg, 0.7f * vary(0.08f), vary(0.04f), 0, 0, 0, 0.35f); break;
+		case 2:
+			play(Sfx::Shotgun, 1.0f * vary(0.05f), vary(0.03f), 0, 0, 0, 0.55f);
+			play(Sfx::Pump, 0.45f, vary(0.03f), 0.1f, 0.34f, 0, 0.05f);
 			break;
-		case 1: // SMG: lighter, snappier
-			burst(0.035f, 0.7f, 3800, 0.6f, Filter::High);
-			burst(0.1f, 0.45f, 600, 0.8f, Filter::Low);
-			break;
-		case 2: // shotgun: a big low boom, echo, then the pump racked
-			burst(0.07f, 1.3f, 1800, 0.5f, Filter::High);
-			burst(0.6f, 1.4f, 140, 0.6f, Filter::Low);
-			tone(70, 0.45f, 0.9f, Wave::Sine, 35);
-			for (int e = 1; e <= 2; e++) burst(0.6f, 0.25f / e, 300, 0.5f, Filter::Low, 0.35f * e, e % 2 == 0 ? -0.4f : 0.4f);
-			burst(0.06f, 0.35f, 1400, 3, Filter::Band, 0.32f);
-			burst(0.06f, 0.4f, 1900, 3, Filter::Band, 0.48f);
-			break;
-		default: // DMR: like the rifle, a little lighter
-			burst(0.07f, 1.2f, 2800, 0.5f, Filter::High);
-			burst(0.35f, 0.9f, 220, 0.6f, Filter::Low);
-			tone(100, 0.28f, 0.6f, Wave::Sine, 45);
-			for (int e = 1; e <= 2; e++) burst(0.5f, 0.2f / e, 400, 0.5f, Filter::Low, 0.35f * e, e % 2 == 0 ? -0.4f : 0.4f);
-			break;
+		default: play(Sfx::Dmr, 0.95f * vary(0.05f), vary(0.03f), 0, 0, 0, 0.5f); break;
 	}
+}
+
+void Sound::knife_swing() { play(Sfx::KnifeSwing, 0.35f * vary(0.1f), vary(0.08f), 0.1f, 0, 0, 0.02f); }
+
+void Sound::knife_hit(bool metal) { play(metal ? Sfx::KnifeMetal : Sfx::KnifeFlesh, 0.6f, vary(0.05f), 0, 0, 0, 0.05f); }
+
+void Sound::grenade_throw() { play(Sfx::GrenadePin, 0.4f, vary(0.04f), 0.2f, 0, 0, 0.03f); }
+
+void Sound::vehicle_gun() { play(Sfx::HeavyMg, 0.8f * vary(0.06f), vary(0.04f), 0, 0, 0, 0.45f); }
+
+void Sound::door() { play(Sfx::Door, 0.5f, vary(0.04f), -0.2f, 0, 0, 0.05f); }
+
+void Sound::starter() { play(Sfx::Starter, 0.35f, vary(0.03f), 0, 0.12f, 0, 0.02f); }
+
+void Sound::crash(float strength) {
+	float k = std::clamp(strength, 0.2f, 1.5f);
+	play(Sfx::Crash, 0.55f * k, vary(0.06f) * (1.1f - 0.15f * k), 0, 0, 0, 0.25f);
 }
 
 void Sound::footstep(float loud) {
@@ -238,39 +364,39 @@ void Sound::pickup(bool important) {
 	tone(important ? 1320 : 990, 0.25f, 0.2f, Wave::Triangle, 0, 0.1f);
 }
 
-void Sound::impact(int kind) {
+void Sound::impact(int kind, bool metal) {
 	if (kind == 0) {
-		burst(0.12f, 0.25f, 1200, 1);
+		play(Sfx::ImpactDirt, 0.32f * vary(0.15f), vary(0.08f), 0, 0, 0, 0.12f);
+		if (frand() < 0.22f) play(Sfx::Ricochet, 0.22f, vary(0.1f), frand() * 1.4f - 0.7f, 0.01f, 0, 0.25f);
 		return;
 	}
-	tone(kind == 2 ? 1400 : 900, 0.12f, 0.25f, Wave::Triangle, kind == 2 ? 2200 : 600);
-	burst(0.1f, 0.3f, 4000, 2);
+	// The hit is heard where the round lands, but kept close (it is the feedback that
+	// the shot connected).
+	if (metal) play(Sfx::ImpactMetal, (kind == 2 ? 0.55f : 0.45f) * vary(0.1f), (kind == 2 ? 1.15f : 1.0f) * vary(0.06f), 0, 0.02f, 0, 0.15f);
+	else play(Sfx::ImpactFlesh, (kind == 2 ? 0.6f : 0.5f) * vary(0.1f), (kind == 2 ? 1.2f : 1.0f) * vary(0.06f), 0, 0.02f, 0, 0.08f);
+	if (kind == 2) burst(0.012f, 0.25f, 3800, 1.5f, Filter::High, 0.02f);   // the sharper smack of a headshot
 }
 
 // ---- The world ----
 
 void Sound::enemy_shot(const Vector3 &at) {
-	float d = distance_to(at), gain = 0.9f - d / 130.0f;
-	if (gain <= 0.02f) return;   // gunfire far across the valley is not heard
-	float pan = pan_of(at);
-	burst(0.05f, gain * 0.7f, 3000, 0.6f, Filter::High, 0, pan);
-	burst(0.18f, gain * 0.6f, 500, 0.8f, Filter::Low, 0, pan);
-	burst(0.45f, gain * 0.12f, 380, 0.5f, Filter::Low, 0.25f + d / 340.0f, -pan);
+	if (distance_to(at) > 260.0f) return;   // gunfire far across the valley is not heard
+	play_at(Sfx::Carbine, at, 0.9f, 14.0f, vary(0.05f), 0.4f);
 }
 
-void Sound::bullet_snap() { burst(0.05f, 0.5f, 5000, 1.5f); }
+void Sound::bullet_snap() { play(Sfx::BulletCrack, 0.55f * vary(0.15f), vary(0.08f), frand() * 1.2f - 0.6f, 0, 0, 0.05f); }
 
-void Sound::cannon(const Vector3 &at) {
-	float d = distance_to(at), gain = std::max(0.15f, 1.2f - d / 150.0f), pan = pan_of(at);
-	burst(0.9f, gain * 1.2f, 90, 0.5f, Filter::Low, 0, pan);
-	tone(55, 0.8f, gain * 0.7f, Wave::Sine, 30, 0, pan);
+void Sound::cannon(const Vector3 &at) { play_at(Sfx::Cannon, at, 1.1f, 25.0f, vary(0.04f), 0.5f); }
+
+void Sound::explosion(const Vector3 &at) { play_at(Sfx::Explosion, at, 1.2f, 22.0f, vary(0.06f), 0.55f); }
+
+void Sound::rocket_launch(const Vector3 &at) { play_at(Sfx::Rocket, at, 0.8f, 18.0f, vary(0.05f), 0.4f); }
+
+void Sound::grenade_bounce(const Vector3 &at, float strength) {
+	play_at(Sfx::GrenadeBounce, at, 0.45f * std::clamp(strength, 0.1f, 1.0f), 6.0f, vary(0.08f), 0.1f);
 }
 
-void Sound::explosion(const Vector3 &at) {
-	float d = distance_to(at), gain = std::max(0.1f, 1.3f - d / 120.0f), pan = pan_of(at);
-	burst(1.2f, gain * 1.3f, 140, 0.4f, Filter::Low, 0, pan);
-	burst(0.3f, gain * 0.6f, 1800, 0.5f, Filter::Band, 0, pan);
-}
+void Sound::armour_hit(const Vector3 &at) { play_at(Sfx::ImpactArmour, at, 0.7f, 20.0f, vary(0.05f), 0.25f); }
 
 void Sound::robot_alert(const Vector3 &at) {
 	float d = distance_to(at), gain = 0.22f - d / 400.0f;
@@ -284,6 +410,7 @@ void Sound::robot_down(const Vector3 &at) {
 	float pan = pan_of(at);
 	tone(420, 0.8f, 0.3f, Wave::Saw, 50, 0, pan);
 	burst(0.4f, 0.3f, 600, 0.7f, Filter::Low, 0.5f, pan);
+	play_at(Sfx::ImpactArmour, at, 0.35f, 12.0f, 0.75f * vary(0.05f), 0.2f);   // the frame hits the ground
 }
 
 void Sound::soldier_down(const Vector3 &at) {
@@ -328,6 +455,60 @@ void Sound::chatter(const Vector3 &at, bool female) {
 		if (frand() < 0.4f) burst(0.04f, gain * 0.5f, 2500 + frand() * 2000, 2, Filter::Band, t, pan);   // consonant
 		t += len + 0.03f + (frand() < 0.25f ? 0.15f : 0.0f);
 	}
+}
+
+// ---- Vehicles ----
+// The engine is modelled as its firing pulses: each cylinder firing is a kick into
+// two resonances (the exhaust pipe and the block), so the note is lumpy, rises and
+// hardens with revs and load, and a gear change drops it. Under it: tyres rolling,
+// gravel when the tyres slide, and the wind of speed.
+
+void Sound::set_engine(bool on, EngineKind kind, float rpm, float load, float speed, float slip) {
+	engine_.on = on;
+	if (on) {
+		engine_.kind = kind;
+		engine_.rpm = rpm;
+		engine_.load = std::clamp(load, 0.0f, 1.0f);
+		engine_.speed = std::abs(speed);
+		engine_.slip = std::abs(slip);
+	} else {
+		engine_.rpm = std::max(0.0f, engine_.rpm - 40.0f);
+		engine_.load = 0;
+		engine_.speed *= 0.95f;
+		engine_.slip = 0;
+	}
+}
+
+float Sound::engine_sample(float n) {
+	EngineState &e = engine_;
+	float target = e.on && !muted_ ? 1.0f : 0.0f;
+	e.level += (target - e.level) * (target > e.level ? 0.00012f : 0.00006f);
+	if (e.level < 0.0005f && !e.on) return 0.0f;
+	int cylinders = e.kind == EngineKind::Bike ? 1 : (e.kind == EngineKind::Truck ? 6 : 4);
+	float fire = std::max(1.0f, e.rpm / 60.0f * float(cylinders) * 0.5f);
+	float kick = 0;
+	e.phase += fire / rate_;
+	if (e.phase >= 1.0f) {
+		e.phase -= 1.0f;
+		// Each firing a little different; a diesel knocks harder and more unevenly.
+		float rough = e.kind == EngineKind::Truck ? 0.35f : (e.kind == EngineKind::Bike ? 0.25f : 0.15f);
+		e.jitter = 1.0f + (frand() * 2.0f - 1.0f) * rough;
+		kick = (0.45f + 0.55f * e.load) * e.jitter * 60.0f;
+	}
+	e.saw = e.phase * 2.0f - 1.0f;
+	float rn = std::clamp((e.rpm - 700.0f) / 5000.0f, 0.0f, 1.0f);
+	float ex = e.exhaust.run(kick + n * 0.6f * e.load);
+	float mech = e.mech.run(kick * 0.4f + n * 0.25f) * (0.3f + rn);
+	float body = e.body.run(e.saw * e.jitter) * (0.25f + 0.25f * e.load);
+	float intake = e.intake.run(n) * e.load * (0.15f + rn * 0.5f);
+	float engine = (ex * 0.55f + mech * 0.18f + body * 0.5f + intake * 0.4f) * (0.55f + 0.45f * e.load);
+	// Tyres and air.
+	float sp = std::min(1.0f, e.speed / 28.0f);
+	float roll = e.roll.run(n) * sp * 1.2f;
+	float slide = std::min(1.0f, e.slip / 6.0f);
+	float gravel = e.gravel.run(n * (0.6f + 0.8f * (frand() < 0.08f ? 1.0f : 0.0f))) * slide * 0.9f;
+	float rush = e.rush.run(n) * sp * sp * 0.25f;
+	return (engine * 0.32f + roll + gravel + rush) * e.level;
 }
 
 } // namespace zama
