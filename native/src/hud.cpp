@@ -6,8 +6,16 @@
 #include "game.h"
 #include "levels.h"
 #include "player.h"
+#include "vehicles.h"
 
+#include <godot_cpp/classes/display_server.hpp>
 #include <godot_cpp/classes/font.hpp>
+#include <godot_cpp/classes/input.hpp>
+#include <godot_cpp/classes/input_event_joypad_button.hpp>
+#include <godot_cpp/classes/input_event_key.hpp>
+#include <godot_cpp/classes/input_event_mouse_button.hpp>
+#include <godot_cpp/classes/input_event_mouse_motion.hpp>
+#include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/classes/input_event_screen_drag.hpp>
 #include <godot_cpp/classes/input_event_screen_touch.hpp>
 #include <godot_cpp/classes/viewport.hpp>
@@ -204,7 +212,8 @@ void Hud::_draw() {
 	// Score and combo, top right.
 	{
 		const RunStats &run = game_->run();
-		float y = (show_perf ? 58.0f : 34.0f) * ui;
+		// With touch controls the ammo sits at the top right, so the score goes below it.
+		float y = (game_->touch_ui() ? 86.0f : (show_perf ? 58.0f : 34.0f)) * ui;
 		draw_string(font, Vector2(size.x - 324 * ui, y + 20 * ui), vformat("SCORE %d", run.score), HORIZONTAL_ALIGNMENT_RIGHT, 300 * ui, int(22 * ui), Color(1, 1, 1, 0.92f));
 		if (game_->combo() > 1) {
 			float left = std::clamp(game_->combo_left() / 5.0f, 0.0f, 1.0f);
@@ -310,8 +319,10 @@ void Hud::_draw() {
 				draw_rect(Rect2(x, y + 12 * ui, w, 4 * ui), Color(0, 0, 0, 0.5f));
 				draw_rect(Rect2(x, y + 12 * ui, w * std::clamp(v->heat, 0.0f, 1.0f), 4 * ui), v->overheated ? Color(1.0f, 0.3f, 0.2f) : Color(1.0f, 0.7f, 0.3f));
 			}
-			String help = p->using_gamepad() ? String("RT gun   A handbrake   D-pad right get out") : String("W/S drive   A/D steer   Space handbrake   Click gun   E get out");
-			draw_string(font, Vector2(0, y + 34 * ui), help, HORIZONTAL_ALIGNMENT_CENTER, size.x, int(12 * ui), Color(1, 1, 1, 0.55f));
+			if (!game_->touch_ui()) {
+				String help = p->using_gamepad() ? String("RT gun   A handbrake   D-pad right get out") : String("W/S drive   A/D steer   Space handbrake   Click gun   E get out");
+				draw_string(font, Vector2(0, y + 34 * ui), help, HORIZONTAL_ALIGNMENT_CENTER, size.x, int(12 * ui), Color(1, 1, 1, 0.55f));
+			}
 		} else if (const Vehicle *n = vs.nearby()) {
 			String prompt = vformat(p->using_gamepad() ? "D-pad right: drive the %s" : "E: drive the %s", vehicle_spec(n->kind).name);
 			draw_string(font, Vector2(0, c.y + 60 * ui), prompt, HORIZONTAL_ALIGNMENT_CENTER, size.x, int(18 * ui), gold);
@@ -336,66 +347,153 @@ void Hud::_draw() {
 // ---------------------------------------------------------------------------
 // Touch controls
 // ---------------------------------------------------------------------------
-enum ButtonId { FIRE = 0, SCOPE, JUMP, CROUCH, RELOAD, KNIFE, GRENADE, USE };
+enum ButtonId { FIRE = 0, SCOPE, JUMP, CROUCH, RELOAD, KNIFE, GRENADE, USE, WEAPON, BRAKE, PAUSE, RESUME, RETRY, MENU };
 
 void TouchControls::setup(ZamaGame *game) {
 	game_ = game;
+	mobile_ = OS::get_singleton()->has_feature("mobile");
+	for (int &p : pressed_) p = -1;
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT);
 	set_mouse_filter(MOUSE_FILTER_IGNORE); // we read touches in _input
+	set_active(game_->touch().active);
 	layout();
+}
+
+void TouchControls::set_active(bool on) {
+	TouchState &t = game_->touch();
+	t.active = on;
+	set_visible(on);
+	stick_finger_ = look_finger_ = -1;
+	for (int &p : pressed_) p = -1;
+	t.move = Vector2();
+	t.fire_held = t.brake = false;
+	if (on && Input::get_singleton()->get_mouse_mode() == Input::MOUSE_MODE_CAPTURED)
+		Input::get_singleton()->set_mouse_mode(Input::MOUSE_MODE_VISIBLE);
+}
+
+void TouchControls::buzz(int ms) {
+	if (mobile_) Input::get_singleton()->vibrate_handheld(ms);
+}
+
+bool TouchControls::overlay() const {
+	const bool dead = game_->player() && game_->player()->is_dead();
+	return game_->paused() || dead || game_->mission_over();
 }
 
 void TouchControls::layout() {
 	Vector2 s = get_size();
 	if (s == Vector2()) s = Vector2(1280, 720);
 	float u = s.y / 720.0f;
-	buttons_[FIRE] = { "FIRE", Vector2(s.x - 130 * u, s.y - 150 * u), 72 * u, FIRE };
-	buttons_[SCOPE] = { "SCOPE", Vector2(s.x - 280 * u, s.y - 110 * u), 50 * u, SCOPE };
-	buttons_[JUMP] = { "JUMP", Vector2(s.x - 90 * u, s.y - 320 * u), 42 * u, JUMP };
-	buttons_[CROUCH] = { "CROUCH", Vector2(s.x - 220 * u, s.y - 260 * u), 42 * u, CROUCH };
-	buttons_[RELOAD] = { "RELOAD", Vector2(s.x - 330 * u, s.y - 230 * u), 38 * u, RELOAD };
-	buttons_[KNIFE] = { "KNIFE", Vector2(s.x - 400 * u, s.y - 330 * u), 36 * u, KNIFE };
-	buttons_[GRENADE] = { "GRENADE", Vector2(s.x - 300 * u, s.y - 390 * u), 36 * u, GRENADE };
-	buttons_[USE] = { "VEHICLE", Vector2(s.x - 160 * u, s.y - 440 * u), 36 * u, USE };
+	// Keep clear of notches and rounded corners (the safe area is in window pixels).
+	float ml = 0, mr = 0;
+	DisplayServer *ds = DisplayServer::get_singleton();
+	Vector2i win = ds->window_get_size();
+	if (win.x > 0) {
+		Rect2i safe = ds->get_display_safe_area();
+		float k = s.x / float(win.x);
+		Vector2i wpos = ds->window_get_position();
+		ml = std::clamp(float(safe.position.x - wpos.x) * k, 0.0f, s.x * 0.1f);
+		mr = std::clamp(float(wpos.x + win.x - safe.get_end().x) * k, 0.0f, s.x * 0.1f);
+	}
+	const float R = s.x - mr;
+	const Vehicle *car = game_->vehicles().current();
+	const bool driving = car != nullptr;
+	const bool gun = driving && vehicle_spec(car->kind).gun;
+	const bool near = !driving && game_->vehicles().nearby();
+	const bool over = overlay();
+	const bool dead = game_->player() && game_->player()->is_dead();
+	auto set = [&](int id, const char *label, Vector2 pos, float r, bool shown) { buttons_[id] = { label, pos, r * u, id, shown }; };
+	const bool foot = !driving && !over;
+	set(FIRE, "FIRE", Vector2(R - 130 * u, s.y - 150 * u), 72, (foot || gun) && !over);
+	set(SCOPE, "SCOPE", Vector2(R - 280 * u, s.y - 110 * u), 50, foot);
+	set(JUMP, "JUMP", Vector2(R - 90 * u, s.y - 320 * u), 42, foot);
+	set(CROUCH, "CROUCH", Vector2(R - 220 * u, s.y - 260 * u), 42, foot);
+	set(RELOAD, "RELOAD", Vector2(R - 330 * u, s.y - 230 * u), 38, foot);
+	set(KNIFE, "KNIFE", Vector2(R - 410 * u, s.y - 330 * u), 36, foot);
+	set(GRENADE, "GRENADE", Vector2(R - 310 * u, s.y - 380 * u), 36, foot);
+	set(WEAPON, "WEAPON", Vector2(R - 420 * u, s.y - 115 * u), 38, foot);
+	set(USE, driving ? "EXIT" : "DRIVE", driving ? Vector2(R - 90 * u, s.y - 330 * u) : Vector2(R - 160 * u, s.y - 440 * u), 40, (driving || near) && !over);
+	set(BRAKE, "BRAKE", gun ? Vector2(R - 300 * u, s.y - 120 * u) : Vector2(R - 140 * u, s.y - 150 * u), gun ? 58 : 72, driving && !over);
+	set(PAUSE, "II", Vector2(R - 40 * u, s.y * 0.5f - 40 * u), 26, !over);
+	Vector2 c = s * 0.5f + Vector2(0, 90 * u);
+	set(RESUME, "RESUME", c + Vector2(-130 * u, 0), 62, over && game_->paused() && !dead);
+	set(RETRY, "RETRY", c + Vector2(-130 * u, 0), 62, over && !game_->paused() && !(game_->mission_over() && game_->mission_won()));
+	set(MENU, "MENU", c + Vector2(130 * u, 0), 62, over && !(game_->mission_over() && game_->mission_won()));
+	(void)ml;
 }
 
 int TouchControls::button_at(const Vector2 &p) const {
 	for (const Button &b : buttons_)
-		if (p.distance_to(b.pos) < b.radius * 1.15f) return b.id;
+		if (b.shown && p.distance_to(b.pos) < b.radius * 1.15f) return b.id;
 	return -1;
 }
 
 void TouchControls::press(int id) {
 	TouchState &t = game_->touch();
 	switch (id) {
-		case FIRE: t.fire = true; break;
+		case FIRE: t.fire = true; t.fire_held = true; buzz(12); break;
 		case SCOPE: t.scope_toggle = true; break;
 		case JUMP: t.jump = true; break;
 		case CROUCH: t.crouch_toggle = true; break;
 		case RELOAD: t.reload = true; break;
-		case KNIFE: t.melee = true; break;
-		case GRENADE: t.grenade = true; break;
+		case KNIFE: t.melee = true; buzz(30); break;
+		case GRENADE: t.grenade = true; buzz(30); break;
 		case USE: t.interact = true; break;
+		case WEAPON: t.weapon_next = true; break;
+		case BRAKE: t.brake = true; break;
+		case PAUSE: game_->set_paused(true); break;
+		case RESUME: game_->set_paused(false); break;
+		case RETRY: game_->restart(); break;
+		case MENU: game_->quit_to_menu(); break;
 		default: break;
 	}
 }
 
-void TouchControls::_input(const Ref<InputEvent> &event) {
-	if (!game_) return;
-	layout();
+void TouchControls::release(int id) {
 	TouchState &t = game_->touch();
+	if (id == FIRE) t.fire_held = false;
+	if (id == BRAKE) t.brake = false;
+}
+
+void TouchControls::_process(double) {
+	if (!game_ || !is_visible()) return;
+	layout();
+	queue_redraw();
+}
+
+void TouchControls::_input(const Ref<InputEvent> &event) {
+	if (!game_ || game_->in_menu()) return;
+	TouchState &t = game_->touch();
+	Ref<InputEventScreenTouch> st = event;
+	Ref<InputEventScreenDrag> sd = event;
+	// Show on the first touch; on a computer, hide again once the keyboard, mouse or
+	// a gamepad is used.
+	if ((st.is_valid() || sd.is_valid()) && !t.active) set_active(true);
+	if (t.active && !mobile_ && st.is_null() && sd.is_null()) {
+		Ref<InputEventKey> k = event;
+		Ref<InputEventMouseMotion> mm = event;
+		Ref<InputEventMouseButton> mb = event;
+		Ref<InputEventJoypadButton> jb = event;
+		if ((k.is_valid() && k->is_pressed()) || (mm.is_valid() && mm->get_relative().length() > 6.0f) ||
+				(mb.is_valid() && mb->is_pressed()) || (jb.is_valid() && jb->is_pressed()))
+			set_active(false);
+	}
+	if (!t.active) return;
+	layout();
 	Vector2 size = get_size();
 
-	Ref<InputEventScreenTouch> st = event;
 	if (st.is_valid()) {
 		int f = st->get_index();
 		Vector2 p = st->get_position();
 		if (st->is_pressed()) {
-			if (game_->player() && game_->player()->is_dead()) {
-				game_->restart();
+			int b = button_at(p);
+			if (overlay()) {
+				if (b >= 0) press(b);
+				else if (game_->mission_over() && game_->mission_won()) game_->skip_to_results();
+				else if (game_->player() && game_->player()->is_dead()) game_->restart();
+				get_viewport()->set_input_as_handled();
 				return;
 			}
-			int b = button_at(p);
 			if (b >= 0) {
 				pressed_[b] = f;
 				press(b);
@@ -407,8 +505,12 @@ void TouchControls::_input(const Ref<InputEvent> &event) {
 				look_finger_ = f;
 			}
 		} else {
-			for (int &pf : pressed_)
-				if (pf == f) pf = -1;
+			for (int i = 0; i < BUTTONS; i++) {
+				if (pressed_[i] == f) {
+					pressed_[i] = -1;
+					release(i);
+				}
+			}
 			if (f == stick_finger_) {
 				stick_finger_ = -1;
 				t.move = Vector2();
@@ -419,7 +521,6 @@ void TouchControls::_input(const Ref<InputEvent> &event) {
 		return;
 	}
 
-	Ref<InputEventScreenDrag> sd = event;
 	if (sd.is_valid()) {
 		int f = sd->get_index();
 		if (f == stick_finger_) {
@@ -428,7 +529,8 @@ void TouchControls::_input(const Ref<InputEvent> &event) {
 			Vector2 v = (stick_pos_ - stick_origin_) / radius;
 			if (v.length() > 1.0f) v = v.normalized();
 			t.move = v;
-		} else if (f == look_finger_) {
+		} else if (f == look_finger_ || f == pressed_[FIRE]) {
+			// Dragging from the fire button aims while it fires, as in most phone shooters.
 			t.look_delta += sd->get_screen_relative();
 		}
 		get_viewport()->set_input_as_handled();
@@ -439,13 +541,17 @@ void TouchControls::_draw() {
 	Vector2 size = get_size();
 	float u = size.y / 720.0f;
 	Ref<Font> font = get_theme_default_font();
+	if (overlay()) draw_rect(Rect2(Vector2(), size), Color(0, 0, 0, 0.25f));
 	for (const Button &b : buttons_) {
+		if (!b.shown) continue;
 		bool down = pressed_[b.id] >= 0;
 		draw_circle(b.pos, b.radius, Color(1, 1, 1, down ? 0.35f : 0.16f));
 		draw_arc(b.pos, b.radius, 0, 6.2832f, 40, Color(1, 1, 1, 0.5f), 2.0f * u);
-		int fs = int(16 * u);
+		int fs = int((b.radius < 30 * u ? 18 : 16) * u);
+		while (fs > 9 && font->get_string_size(b.label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > b.radius * 1.8f) fs--;
 		draw_string(font, b.pos + Vector2(-b.radius, fs * 0.35f), b.label, HORIZONTAL_ALIGNMENT_CENTER, b.radius * 2, fs, Color(1, 1, 1, 0.9f));
 	}
+	if (overlay()) return;
 	if (stick_finger_ >= 0) {
 		float radius = 80.0f * u;
 		draw_circle(stick_origin_, radius, Color(1, 1, 1, 0.12f));
@@ -453,7 +559,8 @@ void TouchControls::_draw() {
 		Vector2 knob = stick_origin_ + (stick_pos_ - stick_origin_).limit_length(radius);
 		draw_circle(knob, 30 * u, Color(1, 1, 1, 0.4f));
 	} else {
-		draw_string(font, Vector2(40 * u, size.y - 40 * u), "drag here to move", HORIZONTAL_ALIGNMENT_LEFT, -1, int(14 * u), Color(1, 1, 1, 0.45f));
+		const char *hint = game_->vehicles().driving() ? "drag here to drive and steer" : "drag here to move";
+		draw_string(font, Vector2(40 * u, size.y - 120 * u), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, int(14 * u), Color(1, 1, 1, 0.45f));
 	}
 }
 

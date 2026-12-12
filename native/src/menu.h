@@ -17,6 +17,8 @@ class Menu : public godot::Control {
 	GDCLASS(Menu, godot::Control)
 
 public:
+	// Android back: one page up; on the main page it does nothing (the app stays open).
+	void back() ;
 	enum Page { MAIN = 0, MISSIONS, ARMOURY, ORDERS, SETTINGS, RESULTS, PAGE_COUNT };
 	void setup(ZamaGame *game, int page);
 	void _draw() override;

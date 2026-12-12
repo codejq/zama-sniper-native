@@ -62,6 +62,7 @@ public:
 	void _physics_process(double delta) override;
 	void _process(double delta) override;
 	void _unhandled_input(const godot::Ref<godot::InputEvent> &event) override;
+	void _notification(int what);
 
 	// Called by the player.
 	void player_fired(const godot::Vector3 &pos, const godot::Vector3 &eye, const godot::Vector3 &dir);
@@ -82,7 +83,7 @@ public:
 	const AiDirector &ai() const { return ai_; }
 	const World &world() const { return *world_; }
 	int civilians_hit() const { return civilians_hit_; }
-	bool touch_ui() const { return touch_ui_; }
+	bool touch_ui() const { return touch_.active; }
 	void restart();
 	bool paused() const { return paused_; }
 	void set_paused(bool paused);
@@ -122,6 +123,8 @@ public:
 	float medal_timer() const { return medal_timer_; }
 	int level_index() const { return level_index_; }
 	bool mission_over() const { return ended_; }
+	bool mission_won() const { return ended_ && won_; }
+	void skip_to_results() { if (ended_ && won_ && end_timer_ > 0) end_timer_ = 0.01f; }
 	float hit_marker() const { return hit_marker_; }
 	bool hit_marker_kill() const { return hit_marker_kill_; }
 

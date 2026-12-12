@@ -870,7 +870,7 @@ void Vehicles::drive(Vehicle &v, float dt, ZamaGame &game, Player &player) {
 	v.fire_cd -= dt;
 	v.heat = std::max(0.0f, v.heat - dt * 0.32f);
 	if (v.overheated && v.heat < 0.35f) v.overheated = false;
-	bool firing = (in->is_action_pressed("fire") || touch.fire) && v.gun && !v.overheated && !player.is_dead() && !game.paused();
+	bool firing = (in->is_action_pressed("fire") || touch.fire || touch.fire_held) && v.gun && !v.overheated && !player.is_dead() && !game.paused();
 	touch.fire = false;
 	if (v.gun && camera_) {
 		Transform3D ct = camera_->get_global_transform();

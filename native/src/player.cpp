@@ -791,7 +791,8 @@ void Player::step(double delta_d) {
 	if (in->is_action_just_pressed("weapon3")) select_gun(1);
 	if (in->is_action_just_pressed("weapon4")) select_gun(2);
 	if (in->is_action_just_pressed("weapon5")) select_gun(3);
-	if (in->is_action_just_pressed("switch_weapon")) cycle_weapon(1);
+	if (in->is_action_just_pressed("switch_weapon") || touch_->weapon_next) cycle_weapon(1);
+	touch_->weapon_next = false;
 	switch_timer_ = std::max(0.0f, switch_timer_ - delta);
 	const bool ready = switch_timer_ <= 0;
 
@@ -927,7 +928,8 @@ void Player::step(double delta_d) {
 		bool want_fire = (in->is_action_just_pressed("fire") && can_shoot) || touch_->fire;
 		if (autopilot) want_fire = std::fmod(autopilot_time_, 3.0f) < delta;
 		if (want_fire && ready) fire();
-	} else if (((cs.spec().automatic ? in->is_action_pressed("fire") : in->is_action_just_pressed("fire")) && can_shoot) || touch_->fire) {
+	} else if (((cs.spec().automatic ? in->is_action_pressed("fire") : in->is_action_just_pressed("fire")) && can_shoot) || touch_->fire ||
+			(cs.spec().automatic && touch_->fire_held)) {
 		fire_carbine(); // carbine and SMG: automatic while held; shotgun and DMR: one shot per press
 	}
 	touch_->fire = false;

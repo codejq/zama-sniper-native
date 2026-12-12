@@ -9,6 +9,7 @@
 #include <godot_cpp/classes/font.hpp>
 #include <godot_cpp/classes/input.hpp>
 #include <godot_cpp/classes/input_event_mouse_button.hpp>
+#include <godot_cpp/classes/input_event_screen_touch.hpp>
 #include <godot_cpp/classes/input_event_mouse_motion.hpp>
 #include <godot_cpp/classes/scene_tree.hpp>
 
@@ -218,6 +219,10 @@ void Menu::move(int delta) {
 	queue_redraw();
 }
 
+void Menu::back() {
+	if (page_ != MAIN) go(MAIN);
+}
+
 void Menu::_unhandled_input(const Ref<InputEvent> &event) {
 	if (event->is_action_pressed("ui_down") || event->is_action_pressed("move_back")) { move(1); accept_event(); }
 	else if (event->is_action_pressed("ui_up") || event->is_action_pressed("move_forward")) { move(-1); accept_event(); }
@@ -239,10 +244,14 @@ void Menu::_gui_input(const Ref<InputEvent> &event) {
 			}
 		}
 	}
+	// A tap works like a click (touch is not turned into mouse clicks: see project.godot).
+	Ref<InputEventScreenTouch> st = event;
 	Ref<InputEventMouseButton> mb = event;
-	if (mb.is_valid() && mb->is_pressed() && mb->get_button_index() == MOUSE_BUTTON_LEFT) {
+	bool tap = st.is_valid() && st->is_pressed();
+	if (tap || (mb.is_valid() && mb->is_pressed() && mb->get_button_index() == MOUSE_BUTTON_LEFT)) {
+		Vector2 at = tap ? st->get_position() : mb->get_position();
 		for (size_t i = 0; i < items_.size(); i++) {
-			if (items_[i].rect.has_point(mb->get_position())) {
+			if (items_[i].rect.has_point(at)) {
 				selected_ = int(i);
 				activate(int(i));
 				break;

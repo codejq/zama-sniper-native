@@ -439,7 +439,9 @@ void ZamaGame::_ready() {
 	q_ = &scaled;
 	UtilityFunctions::print("Zama Sniper Native: ", def.name, ", quality ", q_->name, " (", quality_reason_, "), seed ", int64_t(seed_));
 
-	touch_ui_ = OS::get_singleton()->has_feature("mobile") || DisplayServer::get_singleton()->is_touchscreen_available();
+	// Phones and tablets start with the touch controls; a touchscreen computer shows
+	// them on the first touch.
+	touch_ui_ = OS::get_singleton()->has_feature("mobile") || OS::get_singleton()->get_cmdline_user_args().has("--touch");
 	touch_.active = touch_ui_;
 
 	setup_rendering();
@@ -602,12 +604,12 @@ void ZamaGame::_ready() {
 	hud_->set_name("Hud");
 	ui->add_child(hud_);
 	hud_->setup(this);
-	if (touch_ui_) {
-		touch_controls_ = memnew(TouchControls);
-		touch_controls_->set_name("Touch");
-		ui->add_child(touch_controls_);
-		touch_controls_->setup(this);
-	} else if (bench_seconds_ <= 0 && shot_path_.is_empty()) {
+	// Always there: it shows itself on the first touch (see TouchControls).
+	touch_controls_ = memnew(TouchControls);
+	touch_controls_->set_name("Touch");
+	ui->add_child(touch_controls_);
+	touch_controls_->setup(this);
+	if (!touch_ui_ && bench_seconds_ <= 0 && shot_path_.is_empty()) {
 		Input::get_singleton()->set_mouse_mode(Input::MOUSE_MODE_CAPTURED);
 	}
 
@@ -846,6 +848,16 @@ void ZamaGame::_unhandled_input(const Ref<InputEvent> &event) {
 	}
 	Ref<InputEventMouseButton> mb = event;
 	if (paused_ && mb.is_valid() && mb->is_pressed()) set_paused(false);
+}
+
+// Android's back button (and gesture): pause in a mission, step back in the menu.
+void ZamaGame::_notification(int what) {
+	if (what != NOTIFICATION_WM_GO_BACK_REQUEST) return;
+	if (menu_mode_) {
+		if (menu_) menu_->back();
+	} else if (q_ && !(player_ && player_->is_dead())) {
+		set_paused(!paused_);
+	}
 }
 
 void ZamaGame::restart() {
