@@ -258,7 +258,8 @@ The game uses the Mobile renderer on phones and the same C++ code as on desktop.
 1. builds the C++ library for Linux, Windows, Android (debug and release) and iOS;
 2. imports the project and runs `--sound-test` as a smoke test;
 3. exports Linux and Windows builds, an Android debug APK and an Android release APK;
-4. on macOS, exports the Xcode project and compiles it for iPhone without signing.
+4. exports the Android app bundle for Google Play (`com.quantumbilling.zamasniper`, Gradle build, target API 36). A `v*` tag, or a manual run with **publish** ticked, sends it to the Google Play production track; the version name is the tag (or the `VERSION` file) and the version code the run number. Release notes are in `distribution/whatsnew/`;
+5. on macOS, exports the Xcode project and compiles it for iPhone without signing.
 
 The builds are under the run's **Artifacts**. With no secrets set, everything still builds: the Android release APK is unsigned and the iOS app is unsigned, so it can't be installed on a phone as it is.
 
@@ -269,6 +270,7 @@ To sign, add these under Settings > Secrets and variables > Actions:
 | `ANDROID_KEYSTORE_BASE64` | Your Android release keystore file, base64 encoded (`base64 -w0 release.keystore`) |
 | `ANDROID_KEYSTORE_ALIAS` | The key alias in that keystore |
 | `ANDROID_KEYSTORE_PASSWORD` | The keystore password |
+| `GOOGLE_PLAY_JSON_KEY` | The Google Play service account key (JSON) that publishes the app bundle |
 | `APPLE_TEAM_ID` | Your Apple Developer team ID (10 characters) |
 | `IOS_P12_BASE64` | Your Apple distribution certificate and key as a .p12 file, base64 encoded |
 | `IOS_P12_PASSWORD` | The .p12 password |

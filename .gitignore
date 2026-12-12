@@ -22,3 +22,4 @@ CMakeUserPresets.json
 
 # Portable copy for other machines
 /dist/
+/game/android/

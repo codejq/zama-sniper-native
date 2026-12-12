@@ -6,8 +6,14 @@ name: Build
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Send the Android app bundle to Google Play production (v* tags always do)
+        type: boolean
+        default: false
 
 defaults:
   run:
@@ -201,6 +207,123 @@ jobs:
         with:
           name: ZamaSniper-android
           path: game/export/android/*.apk
+
+  # The Google Play app bundle: needs the Gradle build template (android_source.zip),
+  # which the templates job above leaves out. A v* tag, or a manual run with
+  # "publish", sends it to the production track. The version name comes from the
+  # tag (or the VERSION file), the version code from the run number.
+  android-play:
+    name: Android app bundle (Google Play)
+    needs: [native-linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      PACKAGE: com.quantumbilling.zamasniper
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-linux-android
+          path: game/bin
+      - name: Check the Android library (arm64, 16 KB pages)
+        run: |
+          so=game/bin/libzama.android.template_release.arm64.so
+          ls -la game/bin; test -f "$so"
+          ndk="${ANDROID_NDK_ROOT:-$ANDROID_NDK_LATEST_HOME}"
+          "$ndk"/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf -lW "$so" \
+            | awk '$1=="LOAD"{print "LOAD align", $NF; if ($NF != "0x4000" && $NF != "0x10000") bad=1} END{exit bad}'
+      - name: Version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then name="${GITHUB_REF_NAME#v}"; else name="$(cat VERSION)"; fi
+          echo "VERSION_NAME=$name" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=${{ github.run_number }}" >> "$GITHUB_ENV"
+          echo "version $name (${{ github.run_number }})"
+      - name: Cache Godot and the full export templates
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/godot-dl
+          key: godot-full-${{ env.GODOT_TAG }}-v1
+      - name: Download Godot and the export templates
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/godot-dl && cd ~/godot-dl
+          base="https://github.com/godotengine/godot/releases/download/${GODOT_TAG}"
+          curl -fsSL -o godot.zip "$base/Godot_v${GODOT_TAG}_linux.x86_64.zip"
+          curl -fsSL -o templates.tpz "$base/Godot_v${GODOT_TAG}_export_templates.tpz"
+          curl -fsSL -o SHA512-SUMS.txt "$base/SHA512-SUMS.txt"
+          grep -E "Godot_v${GODOT_TAG}_(linux.x86_64.zip|export_templates.tpz)$" SHA512-SUMS.txt \
+            | sed -e "s/Godot_v${GODOT_TAG}_linux.x86_64.zip/godot.zip/" -e "s/Godot_v${GODOT_TAG}_export_templates.tpz/templates.tpz/" \
+            | sha512sum -c -
+      - name: Install Godot, templates and Android settings
+        run: |
+          cd ~/godot-dl
+          unzip -qo godot.zip -d bin
+          echo "GODOT=$HOME/godot-dl/bin/Godot_v${GODOT_TAG}_linux.x86_64" >> "$GITHUB_ENV"
+          dest="$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATES_DIR}"
+          mkdir -p "$dest" && unzip -qo templates.tpz -d tpl && cp tpl/templates/* "$dest/"
+          ls "$dest" | grep -E 'android_(source|release)'
+          java_home="${JAVA_HOME_17_X64:-$JAVA_HOME}"
+          echo "JAVA_HOME=$java_home" >> "$GITHUB_ENV"
+          mkdir -p "$HOME/.config/godot"
+          for f in editor_settings-4.tres editor_settings-4.7.tres; do
+            printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\n' "$ANDROID_HOME" "$java_home" > "$HOME/.config/godot/$f"
+          done
+      - name: Import the project and install the Gradle build template
+        run: |
+          $GODOT --headless --path game --import
+          $GODOT --headless --path game --install-android-build-template
+          test -d game/android/build
+      - name: Export the signed app bundle
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_ALIAS: ${{ secrets.ANDROID_KEYSTORE_ALIAS }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          sed -i -e "s/^version\/code=.*/version\/code=${VERSION_CODE}/" -e "s/^version\/name=.*/version\/name=\"${VERSION_NAME}\"/" game/export_presets.cfg
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_ALIAS" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            export GODOT_ANDROID_KEYSTORE_RELEASE_PATH="$RUNNER_TEMP/release.keystore"
+            export GODOT_ANDROID_KEYSTORE_RELEASE_USER="$KEYSTORE_ALIAS"
+            export GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD="$KEYSTORE_PASSWORD"
+            echo "SIGNED=true" >> "$GITHUB_ENV"
+          else
+            echo "::notice::No Android release keystore secrets, so the app bundle is unsigned and is not published."
+            sed -i '/^\[preset.4.options\]/,/^\[/ s/^package\/signed=true/package\/signed=false/' game/export_presets.cfg
+          fi
+          mkdir -p game/export/play
+          $GODOT --headless --path game --export-release "Android Play" export/play/ZamaSniper.aab 2>&1 | tail -30
+          rm -f "$RUNNER_TEMP/release.keystore"
+          test -s game/export/play/ZamaSniper.aab
+      - name: Check the app bundle
+        run: |
+          aab=game/export/play/ZamaSniper.aab
+          ls -la "$aab"
+          unzip -l "$aab" | grep -E 'base/lib/arm64-v8a/.*\.so$'
+          unzip -l "$aab" | grep -q 'base/lib/arm64-v8a/libzama.android.template_release.arm64.so'
+          keytool -printcert -jarfile "$aab" | grep -E 'Owner|SHA256:' | head -2 || true
+          bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          unzip -p "$aab" base/manifest/AndroidManifest.xml > /dev/null
+          "$bt/aapt2" version
+      - name: Check Google Play key
+        id: play
+        env:
+          KEY: ${{ secrets.GOOGLE_PLAY_JSON_KEY }}
+        run: echo "configured=$([ -n "$KEY" ] && [ "${SIGNED:-}" = true ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - name: Publish to Google Play (production)
+        if: steps.play.outputs.configured == 'true' && (startsWith(github.ref, 'refs/tags/v') || inputs.publish)
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.GOOGLE_PLAY_JSON_KEY }}
+          packageName: ${{ env.PACKAGE }}
+          releaseFiles: game/export/play/ZamaSniper.aab
+          whatsNewDirectory: distribution/whatsnew
+          track: production
+          status: completed
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ZamaSniper-play-aab
+          path: game/export/play/ZamaSniper.aab
 
   ios:
     name: Build iOS (unsigned unless secrets are set)
