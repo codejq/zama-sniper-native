@@ -1,0 +1,22 @@
+# Build output
+/build/
+/out/
+/game/bin/*.dll
+/game/bin/*.so
+/game/bin/*.pdb
+/game/bin/*.exp
+/game/bin/*.lib
+/game/bin/*.ilk
+/game/bin/*.framework/
+# Godot
+/game/.godot/
+/game/export/
+# Local tools (Godot binary is downloaded here, see README)
+/tools/godot/
+# IDE
+/.vs/
+/.vscode/settings.json
+CMakeUserPresets.json
+
+# Portable copy for other machines
+/dist/

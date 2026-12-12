@@ -1,0 +1,68 @@
+// Terrain: blends four photo-scanned ground materials (grass, rock, dirt, sand).
+// Blend weights come from the mesh vertex colours (r=grass, g=rock, b=dirt, a=sand),
+// computed on the CPU from slope, height and distance to the lake.
+// Anti-tiling: each texture is sampled at two scales and mixed by distance.
+shader_type spatial;
+render_mode blend_mix, cull_back, diffuse_burley, specular_schlick_ggx;
+
+uniform sampler2D grass_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D grass_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D rock_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D rock_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D dirt_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D dirt_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D sand_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D sand_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+
+uniform float tile = 0.22;            // repeats per metre (near)
+uniform float far_tile = 0.035;       // repeats per metre (far, breaks up repetition)
+uniform float far_blend_start = 25.0;
+uniform float far_blend_end = 140.0;
+uniform bool high_detail = true;      // off on Low: one scale, no normal maps
+uniform vec3 grass_tint : source_color = vec3(0.68, 0.9, 0.5);
+
+varying vec3 wpos;
+
+void vertex() {
+	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+
+vec4 layer(sampler2D tex, vec2 uv_near, vec2 uv_far, float far_t) {
+	vec4 a = texture(tex, uv_near);
+	if (!high_detail) return a;
+	vec4 b = texture(tex, uv_far);
+	return mix(a, mix(a, b, 0.55), far_t);
+}
+
+void fragment() {
+	vec4 w = COLOR;
+	w /= max(w.r + w.g + w.b + w.a, 0.0001);
+	float dist = length(wpos - CAMERA_POSITION_WORLD);
+	float far_t = smoothstep(far_blend_start, far_blend_end, dist);
+	vec2 uv = wpos.xz * tile;
+	// Rotated far UVs so the two scales never line up.
+	vec2 uvf = mat2(vec2(0.8, -0.6), vec2(0.6, 0.8)) * wpos.xz * far_tile;
+
+	vec3 alb = vec3(0.0);
+	alb += layer(grass_albedo, uv, uvf, far_t).rgb * grass_tint * w.r;
+	alb += layer(rock_albedo, uv * 0.6, uvf, far_t).rgb * w.g;
+	alb += layer(dirt_albedo, uv, uvf, far_t).rgb * w.b;
+	alb += layer(sand_albedo, uv, uvf, far_t).rgb * w.a;
+
+	// Large-scale brightness variation, sampled from the grass texture at a tiny scale.
+	float macro = texture(grass_albedo, wpos.xz * 0.004).g;
+	alb *= mix(0.82, 1.12, macro);
+	ALBEDO = alb;
+	ROUGHNESS = 0.92;
+	SPECULAR = 0.3;
+
+	if (high_detail) {
+		vec3 n = vec3(0.0);
+		n += texture(grass_normal, uv).rgb * w.r;
+		n += texture(rock_normal, uv * 0.6).rgb * w.g;
+		n += texture(dirt_normal, uv).rgb * w.b;
+		n += texture(sand_normal, uv).rgb * w.a;
+		NORMAL_MAP = n;
+		NORMAL_MAP_DEPTH = mix(1.0, 0.3, far_t);
+	}
+}
