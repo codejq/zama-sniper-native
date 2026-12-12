@@ -24,7 +24,8 @@ private:
 };
 
 // On-screen controls for phones and tablets: left half = move stick, right half =
-// look by dragging, buttons on the right for fire / scope / jump / crouch / reload.
+// look by dragging, buttons on the right for fire / scope / jump / crouch / reload,
+// knife, grenade and getting in or out of a vehicle.
 class TouchControls : public godot::Control {
 	GDCLASS(TouchControls, godot::Control)
 
@@ -43,10 +44,11 @@ private:
 	void press(int id);
 
 	ZamaGame *game_ = nullptr;
-	Button buttons_[5];
+	static constexpr int BUTTONS = 8;
+	Button buttons_[BUTTONS];
 	int stick_finger_ = -1, look_finger_ = -1;
 	godot::Vector2 stick_origin_, stick_pos_;
-	int pressed_[5] = { -1, -1, -1, -1, -1 };
+	int pressed_[BUTTONS] = { -1, -1, -1, -1, -1, -1, -1, -1 };
 };
 
 } // namespace zama

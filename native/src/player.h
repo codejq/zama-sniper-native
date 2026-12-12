@@ -35,6 +35,8 @@ struct RifleState {
 	// Quick-cycling: a round every 0.3 s while the trigger is held, 10 to a magazine.
 	static constexpr int MAG = 10;
 	static constexpr float BOLT = 0.3f, RELOAD = 1.5f;
+	int mag = MAG;            // magazine size (the Extended Magazine upgrade adds to it)
+	float reload_total = RELOAD;
 	int magazine = MAG, reserve = 40;
 	float cooldown = 0, reload_time = 0;
 	float aim = 0;            // 0 = hip, 1 = looking through the scope
@@ -117,7 +119,24 @@ public:
 	enum Boost { BOOST_DAMAGE = 0, BOOST_SPEED, BOOST_SKIN, BOOST_TRAPS, BOOST_COUNT };
 	void boost(Boost b, float seconds) { boosts_[b] = std::max(boosts_[b], seconds); }
 	float boost_time(int b) const { return boosts_[b]; }
-	void heal_full() { health_ = MAX_HEALTH; heal_left_ = 0; }
+	void heal_full() { health_ = max_health_; heal_left_ = 0; }
+	float max_health() const { return max_health_; }
+	// Armoury upgrades and the level's kit, applied once at the start of a mission.
+	struct Loadout {
+		float max_health = MAX_HEALTH, start_armor = 0, damage = 1.0f, reload = 1.0f;
+		int extra_mag = 0, zoom_levels = 2, grenades = 3, medkits = START_MEDKITS;
+	};
+	void apply_loadout(const Loadout &l);
+	int grenades() const { return grenades_; }
+	void add_grenades(int n) { grenades_ = std::min(max_grenades_ + 2, grenades_ + n); }
+	float melee_ready() const { return melee_cooldown_; }
+	// Driving: the sniper sits in a vehicle; the game moves him with it and the
+	// vehicle's own camera and gun take over.
+	void set_driving(bool on);
+	bool driving() const { return driving_; }
+	float yaw() const { return yaw_; }
+	float pitch() const { return pitch_; }
+	void add_look(float dyaw, float dpitch) { yaw_ += dyaw; pitch_ = std::clamp(pitch_ + dpitch, -1.2f, 0.6f); }
 	void fill_armor() { armor_ = MAX_ARMOR; }
 	bool add_medkits(int n);
 	void refill_ammo();
@@ -212,7 +231,12 @@ private:
 	std::vector<Bullet> bullets_;
 	Stance stance_ = Stance::Stand;
 	float yaw_ = 0, pitch_ = 0, recoil_ = 0;
-	float health_ = MAX_HEALTH, stamina_ = 100.0f;
+	float health_ = MAX_HEALTH, stamina_ = 100.0f, max_health_ = MAX_HEALTH, damage_mult_ = 1.0f;
+	int grenades_ = 3, max_grenades_ = 3;
+	float melee_cooldown_ = 0, grenade_cooldown_ = 0, melee_anim_ = 0;
+	bool driving_ = false;
+	void melee();
+	void throw_grenade();
 	float boosts_[BOOST_COUNT] = {};    // seconds left of each gift's effect
 	float trap_time_ = -1.0f;           // >= 0 while falling into a pit
 	godot::Vector3 trap_from_, trap_pit_;

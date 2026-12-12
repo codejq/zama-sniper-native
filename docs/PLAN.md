@@ -4,7 +4,9 @@ This plan covers moving Zama Sniper: Open World from Three.js in the browser to 
 
 The prototype in this folder already runs. It has:
 
-- one world (Green Valley);
+- a campaign of seven worlds (Green Valley, Dust Ridge, Frost Pass, Marsh Delta, Autumn Highlands, Ash Wastes, Iron Citadel), each with its own mission;
+- vehicles (jeep, quad bike, armoured truck), knife and grenades;
+- a career: ranks, Armoury upgrades, stars, daily orders, medals, a menu and a results screen;
 - the sniper, robots and civilians;
 - the AI with level of detail;
 - quality presets;
@@ -52,7 +54,7 @@ The Godot scene holds a single node, `ZamaGame`. Everything else is built in C++
 | --- | --- |
 | `register_types.cpp` | GDExtension entry point (`zama_library_init`). Registers the classes as *runtime* classes, so they never run inside the editor. |
 | `game.cpp/.h` | `ZamaGame`. Reads command-line options, creates the input map, sets up rendering and the environment (HDR sky, AgX tone mapping, fog, SSAO, sun), and builds the world, player, AI and HUD. Handles win and lose, the benchmark and screenshots. |
-| `quality.cpp/.h` | Low, Medium and High presets. Detects a preset on first run from the GPU name and platform, saves it to `user://settings.cfg`, and cycles it with F2. |
+| `quality.cpp/.h` | Potato, Low, Medium, High and Ultra presets. Potato is for computers with no graphics card; a software renderer is detected and Forward+ switches itself to the compatibility renderer. Detects a preset on first run from the GPU name and platform, saves it to `user://settings.cfg`, and cycles it with F2. |
 | `world.cpp/.h` | Procedural Green Valley from one seed: terrain chunks with two levels of detail, heightmap collision, lake, village (houses you can walk into), trees with level of detail, rocks and grass. |
 | `trees.cpp/.h` | Procedural fir and broadleaf trees: a textured trunk plus alpha-tested needle and leaf cards with rounded normals. Each tree has a *near* and a *far* mesh. Also makes the grass clumps. |
 | `materials.cpp/.h` | Cache of shared materials, so each kind of material has exactly one instance. Covers PBR from Poly Haven textures and the shader materials. |
@@ -64,6 +66,12 @@ The Godot scene holds a single node, `ZamaGame`. Everything else is built in C++
 | `effects.cpp/.h` | Pooled tracers and sparks; nothing is allocated during play. |
 | `hud.cpp/.h` | HUD drawn with `_draw` (crosshair, scope, health, ammo, messages, performance line) and touch controls (stick, look area, buttons). |
 | `common.h` | Physics layers, world constants, a deterministic RNG. |
+| `levels.cpp/.h` | The seven levels as data: a `WorldStyle` (terrain shape, ground and tree tints, snow, sand, lava, town grid, sky, sun, fog, weather) and a `LevelDef` (objective, enemy and soldier numbers, tanks, vehicles, par time, bonus star, seed, rank to unlock). `world.cpp`, the shaders and the game read the current level's style. |
+| `mission.cpp/.h` | The objective of the current level: eliminate, destroy the tanks, assassinate commanders, sabotage fuel depots, take the intel and extract, hold the radio mast against waves, or kill the Warlord boss. Places what it needs (depots, beacons, the boss and its guards), tracks progress and gives the HUD its line and marker. |
+| `vehicles.cpp/.h` | Drivable jeep, quad bike and armoured truck built from primitives: arcade handling on the terrain, obstacle rays, roadkills, a mounted gun with heat, a chase camera, damage shared with the driver, wrecks. |
+| `combat.cpp` | `ZamaGame`'s close combat and scoring: knife, grenades, explosions, enemy rockets, airstrikes, combo, multi-kill medals, killstreaks, weather particles, the loadout from the Armoury, and how a mission ends. |
+| `progress.cpp/.h` | The career saved to `user://profile.cfg`: XP and 30 ranks, credits, Armoury upgrades, stars and records per level, 25 achievements, three daily orders picked from the date, the login streak. `Session` carries the chosen level and the last result across scene reloads. No real-money purchases, no random rewards. |
+| `menu.cpp/.h` | Main menu, mission select, Armoury, orders and medals, settings and the results screen, drawn in code; mouse, keyboard and gamepad. |
 
 ## 4. Rendering and quality
 
@@ -154,6 +162,7 @@ The cost of the AI therefore stays flat whether there are 30 robots or 300.
 | Player | 2 | the sniper |
 | Robot | 4 | robots |
 | Civilian | 8 | civilians |
+| Vehicle | 16 | drivable vehicles (the player and grenades collide with them) |
 
 - Robots and civilians collide only with World, so they never block each other. This is cheap, and crowds do not jam in doorways. The player also collides with robots and civilians.
 - Shots and line-of-sight rays test World + Robot + Civilian.

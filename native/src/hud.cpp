@@ -2,7 +2,9 @@
 
 #include <godot_cpp/classes/camera3d.hpp>
 
+#include "actors.h"
 #include "game.h"
+#include "levels.h"
 #include "player.h"
 
 #include <godot_cpp/classes/font.hpp>
@@ -86,11 +88,11 @@ void Hud::_draw() {
 	float bw = 240 * ui, bh = 14 * ui;
 	Vector2 hp_pos(24 * ui, size.y - 40 * ui);
 	draw_rect(Rect2(hp_pos, Vector2(bw, bh)), Color(0, 0, 0, 0.5f));
-	float hp = p->health() / MAX_HEALTH;
+	float hp = std::clamp(p->health() / p->max_health(), 0.0f, 1.0f);
 	Color hc = hp > 0.5f ? Color(0.3f, 0.85f, 0.35f) : (hp > 0.25f ? Color(0.95f, 0.75f, 0.2f) : Color(0.95f, 0.25f, 0.2f));
 	draw_rect(Rect2(hp_pos, Vector2(bw * hp, bh)), hc);
 	int fs = int(18 * ui);
-	draw_string(font, hp_pos + Vector2(0, -8 * ui), vformat("HEALTH %d / %d", int(p->health()), int(MAX_HEALTH)), HORIZONTAL_ALIGNMENT_LEFT, -1, fs);
+	draw_string(font, hp_pos + Vector2(0, -8 * ui), vformat("HEALTH %d / %d", int(p->health()), int(p->max_health())), HORIZONTAL_ALIGNMENT_LEFT, -1, fs);
 	draw_string(font, hp_pos + Vector2(bw + 12 * ui, -8 * ui), vformat(p->healing() ? U("HEALING · MEDKITS %d") : String("MEDKITS %d (H)"), p->medkits()), HORIZONTAL_ALIGNMENT_LEFT, -1, int(13 * ui), p->healing() ? Color(0.5f, 1.0f, 0.55f) : Color(1, 1, 1, 0.8f));
 	// Armour (robot plates) above the health bar while there is any.
 	if (p->armor() > 0.5f) {
@@ -162,7 +164,7 @@ void Hud::_draw() {
 		Vector2 bp(c.x - r * 0.55f - 110 * ui, c.y + r * 0.85f - 6 * ui);
 		draw_rect(Rect2(bp, Vector2(110 * ui, 5 * ui)), Color(1, 1, 1, 0.2f));
 		draw_rect(Rect2(bp, Vector2(110 * ui * rs.breath / 100.0f, 5 * ui)), rs.holding_breath ? Color(0.5f, 0.85f, 1.0f) : Color(1, 1, 1, 0.7f));
-		String hint = p->using_gamepad() ? "LB / L3: hold breath   D-pad: zoom" : "Shift: hold breath   Wheel / + -: zoom";
+		String hint = p->using_gamepad() ? "L3: hold breath   D-pad: zoom" : "Shift: hold breath   Wheel / + -: zoom";
 		draw_string(font, Vector2(0, size.y - 10 * ui), hint, HORIZONTAL_ALIGNMENT_CENTER, size.x, int(13 * ui), Color(1, 1, 1, 0.55f));
 	}
 
@@ -176,6 +178,140 @@ void Hud::_draw() {
 		tri.push_back(base + side * 14 * ui);
 		tri.push_back(base - side * 14 * ui);
 		draw_colored_polygon(tri, Color(1, 0.15f, 0.1f, 0.85f * p->hurt_flash()));
+	}
+
+	// ---- Mission, score and close combat ----
+	Camera3D *cam = get_viewport()->get_camera_3d();
+	auto screen_of = [&](const Vector3 &w, Vector2 *out) {
+		if (!cam || cam->is_position_behind(w)) return false;
+		*out = cam->unproject_position(w);
+		return true;
+	};
+	const Color gold(1.0f, 0.82f, 0.3f);
+	const Mission &mi = game_->mission();
+	// Objective, top left (under the perf line).
+	{
+		float y = (show_perf ? 58.0f : 34.0f) * ui;
+		String head = vformat("MISSION %d  %s", game_->level_index() + 1, Levels::current().name);
+		draw_string(font, Vector2(24 * ui, y), head, HORIZONTAL_ALIGNMENT_LEFT, -1, int(13 * ui), Color(1, 1, 1, 0.6f));
+		String goal = mi.objective_line();
+		draw_string(font, Vector2(25 * ui, y + 21 * ui), goal, HORIZONTAL_ALIGNMENT_LEFT, -1, int(17 * ui), Color(0, 0, 0, 0.6f));
+		draw_string(font, Vector2(24 * ui, y + 20 * ui), goal, HORIZONTAL_ALIGNMENT_LEFT, -1, int(17 * ui), mi.complete() ? Color(0.5f, 1.0f, 0.55f) : gold);
+		if (mi.zone_radius() > 0 && !mi.complete())
+			draw_string(font, Vector2(24 * ui, y + 40 * ui), mi.in_zone() ? String("IN THE ZONE: HOLD IT") : String("OUTSIDE THE ZONE: GO TO THE RADIO MAST"),
+					HORIZONTAL_ALIGNMENT_LEFT, -1, int(13 * ui), mi.in_zone() ? Color(0.5f, 1.0f, 0.55f) : Color(1.0f, 0.45f, 0.35f));
+	}
+	// Score and combo, top right.
+	{
+		const RunStats &run = game_->run();
+		float y = (show_perf ? 58.0f : 34.0f) * ui;
+		draw_string(font, Vector2(size.x - 324 * ui, y + 20 * ui), vformat("SCORE %d", run.score), HORIZONTAL_ALIGNMENT_RIGHT, 300 * ui, int(22 * ui), Color(1, 1, 1, 0.92f));
+		if (game_->combo() > 1) {
+			float left = std::clamp(game_->combo_left() / 5.0f, 0.0f, 1.0f);
+			draw_string(font, Vector2(size.x - 324 * ui, y + 44 * ui), vformat("COMBO x%d", game_->combo()), HORIZONTAL_ALIGNMENT_RIGHT, 300 * ui, int(17 * ui), gold);
+			draw_rect(Rect2(size.x - 124 * ui, y + 50 * ui, 100 * ui * left, 3 * ui), gold);
+		}
+		draw_string(font, Vector2(size.x - 324 * ui, y + 66 * ui), vformat(U("KILLS %d · HEADSHOTS %d · %d:%02d"), run.kills, run.headshots, int(run.time) / 60, int(run.time) % 60),
+				HORIZONTAL_ALIGNMENT_RIGHT, 300 * ui, int(12 * ui), Color(1, 1, 1, 0.6f));
+	}
+	// Boss health, top centre.
+	if (const Robot *boss = mi.boss()) {
+		if (boss->alive() && mi.boss_max_health() > 0) {
+			float w = std::min(520 * ui, size.x * 0.5f), x = (size.x - w) * 0.5f, y = 74 * ui;
+			draw_string(font, Vector2(0, y - 6 * ui), "THE WARLORD", HORIZONTAL_ALIGNMENT_CENTER, size.x, int(15 * ui), Color(1.0f, 0.45f, 0.35f));
+			draw_rect(Rect2(x, y, w, 10 * ui), Color(0, 0, 0, 0.55f));
+			draw_rect(Rect2(x, y, w * std::clamp(boss->health / mi.boss_max_health(), 0.0f, 1.0f), 10 * ui), Color(0.9f, 0.2f, 0.15f));
+		}
+	}
+	// The objective marker: a diamond over it with the distance, pinned to the
+	// screen's edge when it is off to one side.
+	if (mi.has_marker() && cam) {
+		Vector3 w = mi.marker();
+		Vector3 local = cam->get_global_transform().affine_inverse().xform(w);
+		Vector2 sp;
+		bool front = screen_of(w, &sp);
+		float m = 40 * ui;
+		if (!front) {
+			Vector2 d(local.x, -local.y);
+			if (d.length() < 0.01f) d = Vector2(0, 1);
+			d = d.normalized();
+			sp = c + d * std::max(size.x, size.y);
+		}
+		bool off = sp.x < m || sp.x > size.x - m || sp.y < m || sp.y > size.y - m;
+		sp = Vector2(std::clamp(sp.x, m, size.x - m), std::clamp(sp.y, m, size.y - m));
+		float r = 8 * ui;
+		PackedVector2Array dia;
+		dia.push_back(sp + Vector2(0, -r)); dia.push_back(sp + Vector2(r, 0)); dia.push_back(sp + Vector2(0, r)); dia.push_back(sp + Vector2(-r, 0));
+		draw_colored_polygon(dia, Color(gold, off ? 0.6f : 0.9f));
+		float dist = cam->get_global_position().distance_to(w);
+		draw_string(font, sp + Vector2(-90 * ui, -14 * ui), vformat("%s %d m", mi.marker_label(), int(dist)), HORIZONTAL_ALIGNMENT_CENTER, 180 * ui, int(13 * ui), gold);
+	}
+	// Recon drone: every enemy within 200 m marked in red.
+	if (game_->recon_time() > 0 && cam) {
+		Vector3 me = cam->get_global_position();
+		for (const Robot *r : game_->ai().robots()) {
+			if (!r->alive() || r->get_global_position().distance_to(me) > 200.0f) continue;
+			Vector2 sp;
+			if (!screen_of(r->chest() + Vector3(0, 1.2f * r->scale, 0), &sp)) continue;
+			float k = 5 * ui;
+			PackedVector2Array tri;
+			tri.push_back(sp + Vector2(-k, -k)); tri.push_back(sp + Vector2(k, -k)); tri.push_back(sp + Vector2(0, k));
+			draw_colored_polygon(tri, Color(1.0f, 0.25f, 0.2f, 0.85f));
+		}
+		draw_string(font, Vector2(0, size.y - 64 * ui), vformat("RECON DRONE %ds", int(std::ceil(game_->recon_time()))), HORIZONTAL_ALIGNMENT_CENTER, size.x, int(13 * ui), Color(1.0f, 0.5f, 0.4f));
+	}
+	// Points floating up from where they were earned.
+	for (const Popup &pp : game_->popups()) {
+		Vector2 sp;
+		if (!screen_of(pp.pos, &sp)) continue;
+		float a = std::clamp(1.4f - pp.age, 0.0f, 1.0f);
+		Vector2 at = sp + Vector2(-60 * ui, -pp.age * 40 * ui);
+		draw_string(font, at + Vector2(1, 1), pp.text, HORIZONTAL_ALIGNMENT_CENTER, 120 * ui, int(18 * ui), Color(0, 0, 0, 0.6f * a));
+		draw_string(font, at, pp.text, HORIZONTAL_ALIGNMENT_CENTER, 120 * ui, int(18 * ui), Color(pp.color, a));
+	}
+	// Medal: big and gold in the middle.
+	if (game_->medal_timer() > 0) {
+		float t = game_->medal_timer();
+		float a = std::min(1.0f, t * 2.0f);
+		float pop = 1.0f + std::max(0.0f, t - 1.9f) * 1.2f;
+		int ms = int(30 * ui * pop);
+		draw_string(font, Vector2(2, size.y * 0.33f + 2), game_->medal_text(), HORIZONTAL_ALIGNMENT_CENTER, size.x, ms, Color(0, 0, 0, 0.6f * a));
+		draw_string(font, Vector2(0, size.y * 0.33f), game_->medal_text(), HORIZONTAL_ALIGNMENT_CENTER, size.x, ms, Color(gold, a));
+	}
+	// Hit marker: an X round the reticle (red on a kill).
+	if (game_->hit_marker() > 0) {
+		float a = std::min(1.0f, game_->hit_marker() * 5.0f);
+		Color hm = game_->hit_marker_kill() ? Color(1.0f, 0.25f, 0.2f, a) : Color(1, 1, 1, a);
+		float i0 = 7 * ui, i1 = 15 * ui;
+		for (int sx = -1; sx <= 1; sx += 2)
+			for (int sy = -1; sy <= 1; sy += 2) draw_line(c + Vector2(sx * i0, sy * i0), c + Vector2(sx * i1, sy * i1), hm, 2 * ui);
+	}
+	// Grenades and the knife, above the weapon slots.
+	{
+		float y = (game_->touch_ui() ? 40 * ui : size.y - 26 * ui) - 48 * ui;
+		String gl = p->using_gamepad() ? vformat("GRENADES %d (LB)   KNIFE (R3)", p->grenades()) : vformat("GRENADES %d (G)   KNIFE (F)", p->grenades());
+		draw_string(font, Vector2(size.x - 460 * ui, y), gl, HORIZONTAL_ALIGNMENT_RIGHT, 436 * ui, int(13 * ui), Color(1, 1, 1, 0.7f));
+	}
+	// Vehicle: what is driven (health, gun heat), or the prompt to get in.
+	{
+		const Vehicles &vs = game_->vehicles();
+		if (const Vehicle *v = vs.current()) {
+			const VehicleSpec &spec = vehicle_spec(v->kind);
+			float w = 260 * ui, x = (size.x - w) * 0.5f, y = size.y - 64 * ui;
+			draw_string(font, Vector2(0, y - 8 * ui), vformat(U("%s · %d km/h"), spec.name, int(std::abs(v->speed) * 3.6f)), HORIZONTAL_ALIGNMENT_CENTER, size.x, int(16 * ui), Color(1, 1, 1, 0.9f));
+			draw_rect(Rect2(x, y, w, 8 * ui), Color(0, 0, 0, 0.5f));
+			float hv = std::clamp(v->health / spec.health, 0.0f, 1.0f);
+			draw_rect(Rect2(x, y, w * hv, 8 * ui), hv > 0.35f ? Color(0.55f, 0.8f, 1.0f) : Color(1.0f, 0.35f, 0.25f));
+			if (spec.gun) {
+				draw_rect(Rect2(x, y + 12 * ui, w, 4 * ui), Color(0, 0, 0, 0.5f));
+				draw_rect(Rect2(x, y + 12 * ui, w * std::clamp(v->heat, 0.0f, 1.0f), 4 * ui), v->overheated ? Color(1.0f, 0.3f, 0.2f) : Color(1.0f, 0.7f, 0.3f));
+			}
+			String help = p->using_gamepad() ? String("RT gun   A brake   D-pad right get out") : String("W/S drive   A/D steer   Space brake   Click gun   E get out");
+			draw_string(font, Vector2(0, y + 34 * ui), help, HORIZONTAL_ALIGNMENT_CENTER, size.x, int(12 * ui), Color(1, 1, 1, 0.55f));
+		} else if (const Vehicle *n = vs.nearby()) {
+			String prompt = vformat(p->using_gamepad() ? "D-pad right: drive the %s" : "E: drive the %s", vehicle_spec(n->kind).name);
+			draw_string(font, Vector2(0, c.y + 60 * ui), prompt, HORIZONTAL_ALIGNMENT_CENTER, size.x, int(18 * ui), gold);
+		}
 	}
 
 	// Message, centre top.
@@ -196,7 +332,7 @@ void Hud::_draw() {
 // ---------------------------------------------------------------------------
 // Touch controls
 // ---------------------------------------------------------------------------
-enum ButtonId { FIRE = 0, SCOPE, JUMP, CROUCH, RELOAD };
+enum ButtonId { FIRE = 0, SCOPE, JUMP, CROUCH, RELOAD, KNIFE, GRENADE, USE };
 
 void TouchControls::setup(ZamaGame *game) {
 	game_ = game;
@@ -214,6 +350,9 @@ void TouchControls::layout() {
 	buttons_[JUMP] = { "JUMP", Vector2(s.x - 90 * u, s.y - 320 * u), 42 * u, JUMP };
 	buttons_[CROUCH] = { "CROUCH", Vector2(s.x - 220 * u, s.y - 260 * u), 42 * u, CROUCH };
 	buttons_[RELOAD] = { "RELOAD", Vector2(s.x - 330 * u, s.y - 230 * u), 38 * u, RELOAD };
+	buttons_[KNIFE] = { "KNIFE", Vector2(s.x - 400 * u, s.y - 330 * u), 36 * u, KNIFE };
+	buttons_[GRENADE] = { "GRENADE", Vector2(s.x - 300 * u, s.y - 390 * u), 36 * u, GRENADE };
+	buttons_[USE] = { "VEHICLE", Vector2(s.x - 160 * u, s.y - 440 * u), 36 * u, USE };
 }
 
 int TouchControls::button_at(const Vector2 &p) const {
@@ -230,6 +369,9 @@ void TouchControls::press(int id) {
 		case JUMP: t.jump = true; break;
 		case CROUCH: t.crouch_toggle = true; break;
 		case RELOAD: t.reload = true; break;
+		case KNIFE: t.melee = true; break;
+		case GRENADE: t.grenade = true; break;
+		case USE: t.interact = true; break;
 		default: break;
 	}
 }

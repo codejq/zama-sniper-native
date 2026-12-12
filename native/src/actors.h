@@ -96,6 +96,10 @@ public:
 	bool face_move = false;       // face where it runs (else keep the gun on the player)
 	bool hunkered = false;        // crouched in cover
 	bool hiding = false;          // ordered into cover after a squad mate was shot
+	bool commander = false;       // a mission target: gold crest, tougher
+	bool boss = false;            // the Warlord: giant, armoured, fires rockets
+	void make_commander();
+	void make_boss(float size, float hp);
 	godot::Vector3 hide_from;     // where that shot came from (eye height)
 
 protected:
@@ -108,6 +112,7 @@ private:
 	bool crouched_ = false;       // the hitbox is lowered while it crouches
 	void set_crouched(bool c);
 	godot::Node3D *visual_ = nullptr;
+	godot::Node3D *beacon_ = nullptr;
 	godot::AnimationPlayer *anim_ = nullptr; // null when the model files are missing
 	godot::StringName anim_name_;
 	std::vector<godot::GeometryInstance3D *> glow_parts_;  // eyes, visor, chest core

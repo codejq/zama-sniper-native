@@ -25,7 +25,7 @@ public:
 	static godot::Ref<godot::Material> terrain(bool detail);
 	static godot::Ref<godot::Material> foliage(const char *card, const godot::Color &tint, float wind);
 	static godot::Ref<godot::Material> grass(float fade_start, float fade_end);
-	static godot::Ref<godot::Material> water();
+	static godot::Ref<godot::Material> water(bool lava = false);
 
 	static godot::Ref<godot::Texture2D> texture(const godot::String &path);
 	static void clear(); // call on shutdown so nothing outlives the engine

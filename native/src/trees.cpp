@@ -1,4 +1,5 @@
 #include "trees.h"
+#include "levels.h"
 
 #include "common.h"
 #include "materials.h"
@@ -81,14 +82,14 @@ Ref<SurfaceTool> begin() {
 
 } // namespace
 
-TreeMeshes make_fir(uint64_t seed) {
+TreeMeshes make_fir(uint64_t seed, const WorldStyle &style) {
 	Rng rng(seed);
 	TreeMeshes out;
 	float H = rng.range(11.0f, 16.0f);
 	float R = H * rng.range(0.2f, 0.25f);
 	out.height = H;
-	Ref<Material> bark_mat = Materials::pbr("bark", 1.0f, Color(0.85f, 0.8f, 0.75f), 0.95f);
-	Ref<Material> leaf_mat = Materials::foliage("needles_card.png", Color(0.85f, 0.95f, 0.85f), 0.12f);
+	Ref<Material> bark_mat = Materials::pbr("bark", 1.0f, Color(0.85f, 0.8f, 0.75f) * style.bark_tint, 0.95f);
+	Ref<Material> leaf_mat = Materials::foliage("needles_card.png", style.fir_tint, 0.12f);
 	Vector3 crown_center(0, H * 0.45f, 0);
 
 	auto build = [&](bool near) {
@@ -133,13 +134,13 @@ TreeMeshes make_fir(uint64_t seed) {
 	return out;
 }
 
-TreeMeshes make_broadleaf(uint64_t seed) {
+TreeMeshes make_broadleaf(uint64_t seed, const WorldStyle &style) {
 	Rng rng(seed);
 	TreeMeshes out;
 	float H = rng.range(8.5f, 12.0f);
 	out.height = H;
-	Ref<Material> bark_mat = Materials::pbr("bark", 1.0f, Color(0.75f, 0.72f, 0.68f), 0.95f);
-	Ref<Material> leaf_mat = Materials::foliage("leaves_card.png", Color(0.95f, 1.0f, 0.9f), 0.16f);
+	Ref<Material> bark_mat = Materials::pbr("bark", 1.0f, Color(0.75f, 0.72f, 0.68f) * style.bark_tint, 0.95f);
+	Ref<Material> leaf_mat = Materials::foliage("leaves_card.png", style.leaf_tint, 0.16f);
 	Vector3 crown(0, H * 0.66f, 0);
 	Vector3 radii(H * 0.36f, H * 0.3f, H * 0.36f);
 

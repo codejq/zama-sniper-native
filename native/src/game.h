@@ -10,13 +10,20 @@
 //   --spawn=village             start 45 m from the village, facing it (screenshots)
 //   --scope                     start scoped in
 //   --spawn=tank                start 30 m from the first tank, facing it
+//   --level=N                   play mission N (1-7) straight away, skipping the menu
+//   --menu                      open the main menu (default when no other option is given)
+//   --at-vehicle                start in the first vehicle (screenshots)
+//   --menu-page=N               open the menu on page N (0 main .. 4 settings)
 #pragma once
 
 #include "ai_director.h"
 #include "common.h"
 #include "effects.h"
+#include "mission.h"
+#include "progress.h"
 #include "quality.h"
 #include "tanks.h"
+#include "vehicles.h"
 #include "world.h"
 
 #include <godot_cpp/classes/directional_light3d.hpp>
@@ -32,6 +39,19 @@ namespace zama {
 class Player;
 class Hud;
 class TouchControls;
+class Menu;
+
+// What made a kill (for score, medals and the run's stats).
+enum KillCause { KILL_RIFLE = 0, KILL_GUN, KILL_MELEE, KILL_GRENADE, KILL_VEHICLE, KILL_EXPLOSION };
+
+// A score or medal that floats up from where it was earned.
+struct Popup {
+	godot::String text;
+	godot::Vector3 pos;
+	godot::Color color;
+	float age = 0;
+	bool screen = false;   // a medal: centre of the screen instead of in the world
+};
 
 class ZamaGame : public godot::Node3D {
 	GDCLASS(ZamaGame, godot::Node3D)
@@ -67,6 +87,43 @@ public:
 	bool paused() const { return paused_; }
 	void set_paused(bool paused);
 	void cycle_quality();
+	void quit_to_menu();
+	void start_level(int index);
+	bool in_menu() const { return menu_mode_; }
+
+	// Close combat, explosions and the score (combat.cpp).
+	void melee_attack(const godot::Vector3 &pos, const godot::Vector3 &fwd);
+	void throw_grenade(const godot::Vector3 &from, const godot::Vector3 &vel);
+	void enemy_rocket(const godot::Vector3 &from, const godot::Vector3 &to);
+	// A blast at `at`: hurts everything within `radius` (players' own blasts hurt them less).
+	void explosion(const godot::Vector3 &at, float radius, float damage, bool by_player, KillCause cause);
+	void player_hurt(float amount);
+	float vehicle_absorb(float amount);
+	void on_kill(Robot *r, KillCause cause, bool head, float distance);
+	void on_tank_kill(KillCause cause, float distance);
+	void on_civilian_hit(Civilian *c, const godot::String &how);
+	void add_score(int points, const godot::Vector3 &where, const godot::Color &color);
+	void medal(const godot::String &text, int points);
+	void set_hit_cause(KillCause c) { hit_cause_ = c; hit_cause_set_ = true; }
+	void clear_hit_cause() { hit_cause_set_ = false; }
+
+	// Read by the HUD.
+	const RunStats &run() const { return run_; }
+	int combo() const { return combo_; }
+	float combo_left() const { return combo_timer_; }
+	const std::vector<Popup> &popups() const { return popups_; }
+	const Mission &mission() const { return mission_; }
+	const Vehicles &vehicles() const { return vehicles_; }
+	Vehicles &vehicles() { return vehicles_; }
+	Tanks &tanks_mut() { return tanks_; }
+	AiDirector &ai_mut() { return ai_; }
+	float recon_time() const { return recon_time_; }
+	const godot::String &medal_text() const { return medal_text_; }
+	float medal_timer() const { return medal_timer_; }
+	int level_index() const { return level_index_; }
+	bool mission_over() const { return ended_; }
+	float hit_marker() const { return hit_marker_; }
+	bool hit_marker_kill() const { return hit_marker_kill_; }
 
 protected:
 	static void _bind_methods() {}
@@ -105,6 +162,37 @@ private:
 	void spawn_gifts();
 	void step_gifts(float delta);
 	void step_traps();
+	// Missions, scoring and close combat (combat.cpp).
+	void apply_loadout();
+	void setup_weather();
+	void step_combat(float delta);
+	void step_projectiles(float delta);
+	void end_mission(bool won, const godot::String &text);
+	void killstreak_reward();
+	void build_menu();
+	struct Projectile {
+		godot::MeshInstance3D *mesh = nullptr;
+		godot::Vector3 pos, vel, from, to;
+		float age = 0, fuse = 0, flight = 0;
+		bool rocket = false;     // flies from `from` to `to` (else a bouncing grenade)
+		bool friendly = false;   // the player's (airstrike) or an enemy's
+	};
+	std::vector<Projectile> projectiles_;
+	std::vector<Popup> popups_;
+	RunStats run_;
+	Mission mission_;
+	Vehicles vehicles_;
+	Menu *menu_ = nullptr;
+	bool menu_mode_ = false;
+	int level_index_ = 0;
+	int combo_ = 1, multi_ = 0, streak_ = 0, rewards_ = 0;
+	float combo_timer_ = 0, multi_timer_ = 0, recon_time_ = 0;
+	godot::String medal_text_;
+	float medal_timer_ = 0, end_timer_ = -1, hit_marker_ = 0;
+	bool hit_marker_kill_ = false;
+	KillCause hit_cause_ = KILL_RIFLE;
+	bool hit_cause_set_ = false;
+	bool won_ = false;
 
 	const QualityPreset *q_ = nullptr;
 	QualityLevel level_ = QualityLevel::Medium;
@@ -149,6 +237,10 @@ private:
 	bool spawn_village_ = false, spawn_robot_ = false, spawn_civilian_ = false, start_scoped_ = false, spawn_soldier_ = false, spawn_tank_ = false;
 	int civilian_index_ = 0;
 	float fire_at_ = 0;
+	int cli_level_ = -1, cli_menu_page_ = -1;
+	float win_at_ = 0, grenade_at_ = 0, melee_at_ = 0;
+	bool shot_skip_career_ = true;   // screenshots and benchmarks leave the career alone
+	bool cli_menu_ = false, at_vehicle_ = false, seed_set_ = false;
 	bool give_carbine_ = false;   // debug: start with the carbine in hand   // debug: fire one shot at this time (seconds)
 };
 

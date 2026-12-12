@@ -283,6 +283,65 @@ void Robot::setup(int p_squad, const Vector3 &p_spawn, uint64_t seed, EnemyKind 
 	apply_mood();
 }
 
+void Robot::make_commander() {
+	commander = true;
+	health = 260.0f;
+	// A gold crest over the helmet and a thin gold beam, so it can be picked out at range.
+	Ref<CylinderMesh> crest;
+	crest.instantiate();
+	crest->set_top_radius(0.0f);
+	crest->set_bottom_radius(0.16f);
+	crest->set_height(0.32f);
+	crest->set_radial_segments(4);
+	MeshInstance3D *c = memnew(MeshInstance3D);
+	c->set_mesh(crest);
+	c->set_material_override(Materials::glow(Color(1.0f, 0.78f, 0.2f), 2.4f));
+	c->set_position(Vector3(0, 2.15f * scale, 0));
+	c->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	add_child(c);
+	Ref<CylinderMesh> beam;
+	beam.instantiate();
+	beam->set_top_radius(0.02f);
+	beam->set_bottom_radius(0.05f);
+	beam->set_height(14.0f);
+	beam->set_radial_segments(5);
+	MeshInstance3D *b = memnew(MeshInstance3D);
+	b->set_mesh(beam);
+	b->set_material_override(Materials::glow(Color(1.0f, 0.75f, 0.2f), 1.2f));
+	b->set_position(Vector3(0, 2.3f * scale + 7.0f, 0));
+	b->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	add_child(b);
+	beacon_ = b;
+}
+
+void Robot::make_boss(float size, float hp) {
+	boss = true;
+	health = hp;
+	scale = size;
+	if (visual_) visual_->set_scale(Vector3(size, size, size));
+	Ref<CapsuleShape3D> cap;
+	cap.instantiate();
+	cap->set_radius(0.36f * size);
+	cap->set_height(1.8f * size);
+	if (shape_) {
+		shape_->set_shape(cap);
+		shape_->set_position(Vector3(0, 0.9f * size, 0));
+	}
+	// A red crown light: the Warlord is seen coming.
+	MeshInstance3D *c = memnew(MeshInstance3D);
+	Ref<CylinderMesh> crest;
+	crest.instantiate();
+	crest->set_top_radius(0.0f);
+	crest->set_bottom_radius(0.4f);
+	crest->set_height(0.7f);
+	crest->set_radial_segments(6);
+	c->set_mesh(crest);
+	c->set_material_override(Materials::glow(Color(1.0f, 0.2f, 0.1f), 3.0f));
+	c->set_position(Vector3(0, 2.0f * size, 0));
+	c->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	add_child(c);
+}
+
 void Robot::drop_gun() {
 	for (Node3D *g : gun_parts_) g->set_visible(false);
 }
@@ -307,6 +366,7 @@ bool Robot::take_hit(float height_on_body, float damage) {
 	if (!alive()) return false;
 	health -= damage;
 	if (health <= 0) {
+		if (beacon_) beacon_->set_visible(false);
 		set_state(RobotState::Dead);
 		set_collision_layer(0);
 		set_collision_mask(LAYER_WORLD);
@@ -317,7 +377,7 @@ bool Robot::take_hit(float height_on_body, float damage) {
 
 // Crouched (in cover) the hitbox shrinks to the crouching body, so cover really hides it.
 void Robot::set_crouched(bool c) {
-	if (c == crouched_ || !shape_) return;
+	if (c == crouched_ || !shape_ || boss) return;
 	crouched_ = c;
 	MeshCache &m = meshes();
 	if (is_soldier()) {
