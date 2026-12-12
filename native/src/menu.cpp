@@ -6,6 +6,7 @@
 #include "quality.h"
 #include "audio.h"
 
+#include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/classes/font.hpp>
 #include <godot_cpp/classes/input.hpp>
 #include <godot_cpp/classes/input_event_mouse_button.hpp>
@@ -476,7 +477,11 @@ void Menu::_draw() {
 		line(vformat("Medals %d / %d", ach, achievement_count()), 14, TEXT);
 		at.y += 10 * ui;
 		line("CONTROLS", 16, GOLD, 4);
-		para(U("WASD / arrows move · mouse aims · left click fires · right click scope · F knife · G grenade · E enter or leave a vehicle · Q switch weapon · H medkit · Esc pause"), 13, DIM);
+		// The menu comes before a level sets touch_ui(), so check the same way here.
+		if (OS::get_singleton()->has_feature("mobile") || OS::get_singleton()->get_cmdline_user_args().has("--touch"))
+			para(U("Left stick moves · drag on the right to look · FIRE, SCOPE, JUMP, CROUCH, RELOAD, KNIFE, GRENADE and WEAPON buttons · DRIVE next to a vehicle · II pauses"), 13, DIM);
+		else
+			para(U("WASD / arrows move · mouse aims · left click fires · right click scope · F knife · G grenade · E enter or leave a vehicle · Q switch weapon · H medkit · Esc pause"), 13, DIM);
 	} else if (page_ == MISSIONS) {
 		const LevelDef &d = Levels::get(focus_level_);
 		draw_panel(panel, ui);
@@ -592,7 +597,8 @@ void Menu::_draw() {
 		draw_rect(r, Color(0, 0, 0, 0.75f));
 		draw_string(font, r.position + Vector2(16 * ui, 23 * ui), flash_, HORIZONTAL_ALIGNMENT_LEFT, -1, int(16 * ui), GOLD);
 	}
-	draw_string(font, Vector2(0, size.y - 10 * ui), U("↑ ↓ choose · Enter select · Esc back"), HORIZONTAL_ALIGNMENT_RIGHT, size.x - 20 * ui, int(11 * ui), Color(1, 1, 1, 0.35f));
+	const bool touch = OS::get_singleton()->has_feature("mobile") || OS::get_singleton()->get_cmdline_user_args().has("--touch");
+	draw_string(font, Vector2(0, size.y - 10 * ui), touch ? U("Tap to choose") : U("↑ ↓ choose · Enter select · Esc back"), HORIZONTAL_ALIGNMENT_RIGHT, size.x - 20 * ui, int(11 * ui), Color(1, 1, 1, 0.35f));
 }
 
 } // namespace zama

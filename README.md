@@ -234,6 +234,7 @@ Put these after `--`, for example `tools\run.cmd -- --quality=low --seed=7`.
 | `--carbine` | Start with the carbine in hand. |
 | `--where` | Print the player's and every civilian's position. |
 | `--touch` | Show the phone touch controls on a PC. |
+| `--no-perf` | Hide the performance line (it is off by default on phones; F3 toggles it). |
 | `--vehicle=N` | With `--at-vehicle`: start in vehicle N of the mission. |
 | `--drive-test` | Drive the vehicle by itself (throttle, turns, handbrake) for checking how it handles. |
 | `--sound-test=PATH.wav` | Render every action sound to a WAV file, print its levels, then quit. Used as the CI smoke test. |

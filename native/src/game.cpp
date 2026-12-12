@@ -604,6 +604,11 @@ void ZamaGame::_ready() {
 	hud_->set_name("Hud");
 	ui->add_child(hud_);
 	hud_->setup(this);
+	// The performance line is for developers: phones have no F3 to hide it, so it
+	// starts off there. --no-perf hides it on a PC too (store screenshots).
+	if (OS::get_singleton()->has_feature("mobile") || OS::get_singleton()->get_cmdline_user_args().has("--no-perf")) {
+		hud_->show_perf = false;
+	}
 	// Always there: it shows itself on the first touch (see TouchControls).
 	touch_controls_ = memnew(TouchControls);
 	touch_controls_->set_name("Touch");
@@ -707,7 +712,8 @@ void ZamaGame::_process(double delta) {
 	}
 	if (!hint_shown_ && run_time_ > 6.5f && message_.is_empty()) {
 		hint_shown_ = true;
-		show_message(U("F knife · G grenade · E get in a vehicle · gifts are hidden in the houses"), 5.0f);
+		show_message(touch_ui_ ? U("KNIFE and GRENADE buttons · DRIVE appears next to a vehicle · gifts are hidden in the houses")
+							   : U("F knife · G grenade · E get in a vehicle · gifts are hidden in the houses"), 5.0f);
 	}
 	step_auto_quality(delta);
 	update_perf(delta);

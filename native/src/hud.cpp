@@ -87,8 +87,11 @@ void Hud::_draw() {
 		}
 	}
 	{
-		String aa = p->auto_aim() ? (p->has_target() ? U("AUTO-AIM ON · TAB NEXT · T OFF") : U("AUTO-AIM ON · NO ENEMY WITHIN 15 M OR SHOOTING AT YOU")) : String("AUTO-AIM OFF (T)");
-		draw_string(font, Vector2(0, 52 * ui), aa + (p->third_person() ? U(" · V FIRST PERSON") : U(" · V THIRD PERSON")),
+		// Touch players have no T, Tab or V keys, so they see the state without them.
+		const bool touch = game_->touch_ui();
+		String aa = p->auto_aim() ? (p->has_target() ? (touch ? U("AUTO-AIM ON") : U("AUTO-AIM ON · TAB NEXT · T OFF")) : U("AUTO-AIM ON · NO ENEMY WITHIN 15 M OR SHOOTING AT YOU")) : String(touch ? "AUTO-AIM OFF" : "AUTO-AIM OFF (T)");
+		if (!touch) aa += p->third_person() ? U(" · V FIRST PERSON") : U(" · V THIRD PERSON");
+		draw_string(font, Vector2(0, 52 * ui), aa,
 				HORIZONTAL_ALIGNMENT_CENTER, size.x, int(13 * ui), Color(1, 1, 1, p->auto_aim() ? 0.75f : 0.5f));
 	}
 
@@ -172,8 +175,11 @@ void Hud::_draw() {
 		Vector2 bp(c.x - r * 0.55f - 110 * ui, c.y + r * 0.85f - 6 * ui);
 		draw_rect(Rect2(bp, Vector2(110 * ui, 5 * ui)), Color(1, 1, 1, 0.2f));
 		draw_rect(Rect2(bp, Vector2(110 * ui * rs.breath / 100.0f, 5 * ui)), rs.holding_breath ? Color(0.5f, 0.85f, 1.0f) : Color(1, 1, 1, 0.7f));
-		String hint = p->using_gamepad() ? "L3: hold breath   D-pad: zoom" : "Shift: hold breath   Wheel / + -: zoom";
-		draw_string(font, Vector2(0, size.y - 10 * ui), hint, HORIZONTAL_ALIGNMENT_CENTER, size.x, int(13 * ui), Color(1, 1, 1, 0.55f));
+		// Touch has no zoom or breath control, so no key hint there.
+		if (!game_->touch_ui()) {
+			String hint = p->using_gamepad() ? "L3: hold breath   D-pad: zoom" : "Shift: hold breath   Wheel / + -: zoom";
+			draw_string(font, Vector2(0, size.y - 10 * ui), hint, HORIZONTAL_ALIGNMENT_CENTER, size.x, int(13 * ui), Color(1, 1, 1, 0.55f));
+		}
 	}
 
 	// Where the last hit came from: a red arrow at the edge of a ring round the reticle.
@@ -351,7 +357,8 @@ enum ButtonId { FIRE = 0, SCOPE, JUMP, CROUCH, RELOAD, KNIFE, GRENADE, USE, WEAP
 
 void TouchControls::setup(ZamaGame *game) {
 	game_ = game;
-	mobile_ = OS::get_singleton()->has_feature("mobile");
+	// Phones, and --touch on a PC: the controls stay on screen.
+	mobile_ = OS::get_singleton()->has_feature("mobile") || OS::get_singleton()->get_cmdline_user_args().has("--touch");
 	for (int &p : pressed_) p = -1;
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT);
 	set_mouse_filter(MOUSE_FILTER_IGNORE); // we read touches in _input
