@@ -289,12 +289,30 @@ void Menu::draw_panel(const Rect2 &r, float ui) {
 void Menu::draw_background(const Vector2 &size, float ui) {
 	const WorldStyle &s = Levels::get(level_for_background()).style;
 	// Sky gradient in strips, from the level's own colours.
-	const int strips = 24;
-	for (int i = 0; i < strips; i++) {
-		float t = float(i) / float(strips - 1);
+	// Each band is a quad with its colours on the corners, so the GPU (or the
+	// software rasterizer) blends it smoothly and no seams show between bands.
+	auto vgradient = [this](const Rect2 &r, const Color &top, const Color &bottom) {
+		PackedVector2Array pts;
+		pts.push_back(r.position);
+		pts.push_back(Vector2(r.position.x + r.size.x, r.position.y));
+		pts.push_back(r.position + r.size);
+		pts.push_back(Vector2(r.position.x, r.position.y + r.size.y));
+		PackedColorArray cols;
+		cols.push_back(top);
+		cols.push_back(top);
+		cols.push_back(bottom);
+		cols.push_back(bottom);
+		draw_polygon(pts, cols);
+	};
+	const int strips = 8;
+	auto sky_at = [&](float t) {
 		Color c = s.sky_top.lerp(s.sky_horizon, std::pow(t, 0.8f));
 		if (s.hdr_sky) c = Color(0.28f, 0.48f, 0.82f).lerp(Color(0.75f, 0.83f, 0.9f), t);
-		draw_rect(Rect2(0, size.y * 0.7f * float(i) / strips, size.x, size.y * 0.7f / strips + 1.0f), c * Color(0.8f, 0.8f, 0.8f, 1.0f));
+		return c * Color(0.8f, 0.8f, 0.8f, 1.0f);
+	};
+	for (int i = 0; i < strips; i++) {
+		float t0 = float(i) / float(strips), t1 = float(i + 1) / float(strips);
+		vgradient(Rect2(0, size.y * 0.7f * t0, size.x, size.y * 0.7f * (t1 - t0)), sky_at(t0), sky_at(t1));
 	}
 	// Sun (or moon) low on the horizon.
 	float sun_y = size.y * (0.62f - 0.45f * std::clamp(s.sun_elevation / 60.0f, 0.0f, 1.0f));
@@ -323,10 +341,18 @@ void Menu::draw_background(const Vector2 &size, float ui) {
 		draw_colored_polygon(pts, c);
 	}
 	// Darken for the text.
-	const int shade = 16;
-	for (int i = 0; i < shade; i++) {
-		float t = float(i) / float(shade);
-		draw_rect(Rect2(size.x * 0.75f * t, 0, size.x * 0.75f / shade + 1.0f, size.y), Color(0, 0, 0, 0.4f * (1.0f - t)));
+	{
+		PackedVector2Array pts;
+		pts.push_back(Vector2(0, 0));
+		pts.push_back(Vector2(size.x * 0.75f, 0));
+		pts.push_back(Vector2(size.x * 0.75f, size.y));
+		pts.push_back(Vector2(0, size.y));
+		PackedColorArray cols;
+		cols.push_back(Color(0, 0, 0, 0.4f));
+		cols.push_back(Color(0, 0, 0, 0));
+		cols.push_back(Color(0, 0, 0, 0));
+		cols.push_back(Color(0, 0, 0, 0.4f));
+		draw_polygon(pts, cols);
 	}
 	draw_rect(Rect2(Vector2(), size), Color(0, 0, 0, 0.15f));
 }

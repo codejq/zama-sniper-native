@@ -237,8 +237,11 @@ void Hud::_draw() {
 			d = d.normalized();
 			sp = c + d * std::max(size.x, size.y);
 		}
-		bool off = sp.x < m || sp.x > size.x - m || sp.y < m || sp.y > size.y - m;
-		sp = Vector2(std::clamp(sp.x, m, size.x - m), std::clamp(sp.y, m, size.y - m));
+		// Keep clear of the objective and score panels at the top and the weapon
+		// and health rows at the bottom.
+		float top = 110 * ui, bottom = size.y - 120 * ui;
+		bool off = sp.x < m || sp.x > size.x - m || sp.y < top || sp.y > bottom;
+		sp = Vector2(std::clamp(sp.x, m, size.x - m), std::clamp(sp.y, top, bottom));
 		float r = 8 * ui;
 		PackedVector2Array dia;
 		dia.push_back(sp + Vector2(0, -r)); dia.push_back(sp + Vector2(r, 0)); dia.push_back(sp + Vector2(0, r)); dia.push_back(sp + Vector2(-r, 0));

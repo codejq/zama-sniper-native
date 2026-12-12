@@ -9,6 +9,8 @@
 
 #include <godot_cpp/classes/box_mesh.hpp>
 #include <godot_cpp/classes/cpu_particles3d.hpp>
+#include <godot_cpp/classes/gradient.hpp>
+#include <godot_cpp/classes/gradient_texture2d.hpp>
 #include <godot_cpp/classes/physics_direct_space_state3d.hpp>
 #include <godot_cpp/classes/physics_ray_query_parameters3d.hpp>
 #include <godot_cpp/classes/quad_mesh.hpp>
@@ -89,6 +91,25 @@ void ZamaGame::setup_weather() {
 	}
 	if (s.weather == Weather::Fireflies) {
 		mat->set_emission(Color(1.0f, 0.85f, 0.3f));
+	}
+	if (s.weather != Weather::Rain && s.weather != Weather::Leaves) {
+		// A soft round dot instead of a hard square: dust puffs, snowflakes and ash
+		// read as specks, not little boxes. A 32x32 texture costs nothing.
+		Ref<Gradient> g;
+		g.instantiate();
+		g->set_color(0, Color(1, 1, 1, 1));
+		g->set_color(1, Color(1, 1, 1, 0));
+		Ref<GradientTexture2D> dot;
+		dot.instantiate();
+		dot->set_gradient(g);
+		dot->set_width(32);
+		dot->set_height(32);
+		dot->set_fill(GradientTexture2D::FILL_RADIAL);
+		dot->set_fill_from(Vector2(0.5f, 0.5f));
+		dot->set_fill_to(Vector2(0.5f, 0.0f));
+		mat->set_texture(BaseMaterial3D::TEXTURE_ALBEDO, dot);
+		if (s.weather == Weather::Dust) size *= 2.4f;   // soft edges make the puff look smaller
+		else size *= 1.6f;
 	}
 	quad->set_size(size);
 	quad->set_material(mat);

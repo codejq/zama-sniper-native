@@ -647,6 +647,7 @@ void ZamaGame::_physics_process(double delta) {
 }
 
 void ZamaGame::_process(double delta) {
+	if (!q_) return;   // quitting to restart on the compatibility renderer
 	run_time_ += float(delta);
 	if (menu_mode_) {
 		// Screenshots of the menu (--menu --shot=...).
@@ -787,7 +788,7 @@ void ZamaGame::set_paused(bool paused) {
 }
 
 void ZamaGame::_unhandled_input(const Ref<InputEvent> &event) {
-	if (menu_mode_) return;
+	if (menu_mode_ || !q_) return;
 	const bool dead = player_ && player_->is_dead();
 	if ((paused_ || dead || ended_) && event->is_action_pressed("menu")) {
 		quit_to_menu();
