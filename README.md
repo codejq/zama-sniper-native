@@ -61,7 +61,7 @@ The career is saved in `user://profile.cfg`. Settings > Reset career starts agai
 
 ## Vehicles and close combat
 
-- **Driving:** walk up to a jeep, quad bike or armoured truck and press E (pad: D-pad right). W / S drive, A / D steer, Space brakes, E gets out. The vehicle follows the ground, stops at walls, trunks and deep water, and runs enemies down. Its armour takes most of each hit on you; if it is wrecked it explodes and throws you out.
+- **Driving:** walk up to a jeep, quad bike or armoured truck and press E (pad: D-pad right). W / S drive, A / D steer, Space is the handbrake (slide round corners), E gets out. Each vehicle has its own gearbox (the gear shows on screen), engine sound, suspension, dust and skid marks, and a headlight at night. The vehicle follows the ground, stops at walls, trunks and deep water, and runs enemies down. Its armour takes most of each hit on you; if it is wrecked it explodes and throws you out.
 - **Mounted gun:** the jeep and the truck have a machine gun. Aim with the mouse (or right stick) and click (RT) to fire. It overheats if you hold it too long. Its rounds hurt tanks.
 - **Knife (F):** kills a soldier outright from up close and badly hurts a robot. On an enemy that hasn't noticed you, it is a silent takedown.
 - **Grenades (G):** thrown in an arc, they bounce and explode after 2.2 s. You start with 3 (more with upgrades). Careful: your own blast hurts you too, and civilians.
@@ -81,7 +81,8 @@ Presets:
 | `windows-debug` | `libzama.windows.template_debug.x86_64.dll`: used by the editor and `tools\run.cmd` |
 | `windows-release` | `libzama.windows.template_release.x86_64.dll`: for exported builds |
 | `android-arm64-debug` / `android-arm64-release` | `libzama.android.<target>.arm64.so`: needs `ANDROID_NDK_ROOT` |
-| `linux-debug` | `libzama.linux.template_debug.x86_64.so` |
+| `linux-debug` / `linux-release` | `libzama.linux.<target>.x86_64.so` |
+| `ios-arm64-debug` / `ios-arm64-release` | `libzama.ios.<target>.arm64.dylib`: on a Mac with Xcode |
 
 After rebuilding the DLL, restart the game. The Godot editor reloads the extension by itself.
 
@@ -135,11 +136,14 @@ The keys are the same as the original browser game. Both layouts work at once.
 | Share / Capture | Third person / first person |
 | Start | Pause; restart after you die |
 
-**Phones.** On phones and touch screens:
+**Phones, tablets and touch screens.** Touch controls are on from the start on Android and iOS. On a PC with a touch screen they appear the moment you touch it, and hide again when you use the keyboard, mouse or a pad.
 
-- a stick on the left moves you;
-- dragging on the right looks around;
-- buttons: FIRE, SCOPE, JUMP, CROUCH, RELOAD, KNIFE, GRENADE and VEHICLE (get in or out).
+- A stick on the left moves you; drag anywhere on the right to look around.
+- FIRE: tap for one shot, hold for automatic guns, and drag from it to aim while you fire.
+- SCOPE, JUMP, CROUCH, RELOAD, KNIFE, GRENADE, WEAPON (next gun) and a pause button (II).
+- Near a vehicle a DRIVE button shows. While driving, the stick drives and steers, BRAKE is the handbrake, EXIT gets out and FIRE works the mounted gun.
+- Paused or dead: RESUME, RETRY and MENU buttons. The Android back button opens the pause menu, or goes back a page in the menus.
+- Buttons stay clear of the notch and rounded corners, and the phone vibrates on hits and explosions.
 
 
 ### Spike traps, gifts and civilians
@@ -229,12 +233,48 @@ Put these after `--`, for example `tools\run.cmd -- --quality=low --seed=7`.
 | `--fire-at=SECONDS` | Fire one shot at that time (with `--spawn=robot` / `soldier`: watch the kill, the drop and the squad taking cover). |
 | `--carbine` | Start with the carbine in hand. |
 | `--where` | Print the player's and every civilian's position. |
+| `--touch` | Show the phone touch controls on a PC. |
+| `--vehicle=N` | With `--at-vehicle`: start in vehicle N of the mission. |
+| `--drive-test` | Drive the vehicle by itself (throttle, turns, handbrake) for checking how it handles. |
+| `--sound-test=PATH.wav` | Render every action sound to a WAV file, print its levels, then quit. Used as the CI smoke test. |
 
 To try the phone renderer on a PC, add Godot's own flag **before** `--`:
 
 ```powershell
 tools\run.cmd --rendering-method mobile -- --quality=low
 ```
+
+## Phones: Android and iOS
+
+The game uses the Mobile renderer on phones and the same C++ code as on desktop.
+
+- **Android:** build both Android presets (needs `ANDROID_NDK_ROOT`), then in Godot use Project > Export > Android. The presets in `game/export_presets.cfg` make an arm64 APK.
+- **iOS:** on a Mac with Xcode, build `ios-arm64-release` (and `ios-arm64-debug`), then export the iOS preset. Godot writes an Xcode project; open it, pick your team and run it on a device.
+
+## Building in GitHub Actions
+
+`.github/workflows/build.yml` runs on every push to `main`, on pull requests, and by hand (Actions > Build > Run workflow). It:
+
+1. builds the C++ library for Linux, Windows, Android (debug and release) and iOS;
+2. imports the project and runs `--sound-test` as a smoke test;
+3. exports Linux and Windows builds, an Android debug APK and an Android release APK;
+4. on macOS, exports the Xcode project and compiles it for iPhone without signing.
+
+The builds are under the run's **Artifacts**. With no secrets set, everything still builds: the Android release APK is unsigned and the iOS app is unsigned, so it can't be installed on a phone as it is.
+
+To sign, add these under Settings > Secrets and variables > Actions:
+
+| Secret | What it is |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | Your Android release keystore file, base64 encoded (`base64 -w0 release.keystore`) |
+| `ANDROID_KEYSTORE_ALIAS` | The key alias in that keystore |
+| `ANDROID_KEYSTORE_PASSWORD` | The keystore password |
+| `APPLE_TEAM_ID` | Your Apple Developer team ID (10 characters) |
+| `IOS_P12_BASE64` | Your Apple distribution certificate and key as a .p12 file, base64 encoded |
+| `IOS_P12_PASSWORD` | The .p12 password |
+| `IOS_PROVISION_PROFILE_BASE64` | The provisioning profile for `com.codejq.zamasniper`, base64 encoded |
+
+With the Android secrets the workflow makes a signed release APK. With the Apple secrets it also makes a signed Xcode archive.
 
 ## Licence and credits
 

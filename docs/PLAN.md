@@ -42,7 +42,10 @@ zama-sniper-native/
     bin/                               built libraries land here (libzama.<platform>.<target>.<arch>)
     shaders/                           terrain, foliage, grass, water (Godot shading language)
     assets/                            CC0 textures, sky, foliage cards, rifle and people models
+  game/export_presets.cfg              Linux, Windows, Android and iOS export presets (no secrets)
   tools/                               build.cmd, run.cmd, get-godot.ps1, fetch_assets.py
+  .github/workflows/build.yml          CI: native libraries for every platform, then exported builds
+  CLAUDE.md                            short project context for coding agents
   docs/PLAN.md                         this file
 ```
 
@@ -64,11 +67,13 @@ The Godot scene holds a single node, `ZamaGame`. Everything else is built in C++
 | `ai_director.cpp/.h` | All AI decisions and movement, on a time budget (section 5). Covers squads, radio, hearing gunfire, line of sight, the browser game's combat tactics (`plan_tactic`, `find_cover` over the world's cover list of trunks and houses, suppression by near misses), guard squads (two in three) leashed to 25 m round their post, and civilians who panic and hide. |
 | `tanks.cpp/.h` | Tanks from the browser game (`tank.ts`, `tank-mesh.ts`): routes (village ring, loops and runs clear of houses, trees and water), spotting, turret tracking, halting to fire shells with splash damage, hearing gunfire, 400 armour, burning wrecks. Each is an AnimatableBody3D on the robot layer, tilted to the ground. |
 | `effects.cpp/.h` | Pooled tracers and sparks; nothing is allocated during play. |
-| `hud.cpp/.h` | HUD drawn with `_draw` (crosshair, scope, health, ammo, messages, performance line) and touch controls (stick, look area, buttons). |
+| `hud.cpp/.h` | HUD drawn with `_draw` (crosshair, scope, health, ammo, messages, performance line). `TouchControls`: on-screen stick, look area and buttons that change with the situation (on foot, near a vehicle, driving, paused or dead), kept inside the display safe area; on from the start on mobile, shown on a PC when the screen is touched and hidden again on keyboard, mouse or pad input; vibration on mobile. They fill the shared `TouchState` in `common.h`. |
+| `audio.cpp/.h`, `audio_bank.cpp` | All sound is synthesised in code, no audio files. `audio_bank.cpp` renders realistic one-shot samples once at start-up (each gun's crack and report, mechanical clicks, impacts on dirt, metal and flesh, explosions with distance filtering, knife, grenade, rocket); `audio.cpp` mixes them with the ambient wind and birds, per-level reverb and echo, and an engine synth per vehicle. |
+| `audio_test.cpp` | `--sound-test=PATH.wav`: renders a fixed script of every action sound offline, prints peak and loudness per sound and writes a WAV. Used as the CI smoke test. |
 | `common.h` | Physics layers, world constants, a deterministic RNG. |
 | `levels.cpp/.h` | The seven levels as data: a `WorldStyle` (terrain shape, ground and tree tints, snow, sand, lava, town grid, sky, sun, fog, weather) and a `LevelDef` (objective, enemy and soldier numbers, tanks, vehicles, par time, bonus star, seed, rank to unlock). `world.cpp`, the shaders and the game read the current level's style. |
 | `mission.cpp/.h` | The objective of the current level: eliminate, destroy the tanks, assassinate commanders, sabotage fuel depots, take the intel and extract, hold the radio mast against waves, or kill the Warlord boss. Places what it needs (depots, beacons, the boss and its guards), tracks progress and gives the HUD its line and marker. |
-| `vehicles.cpp/.h` | Drivable jeep, quad bike and armoured truck built from primitives: arcade handling on the terrain, obstacle rays, roadkills, a mounted gun with heat, a chase camera, damage shared with the driver, wrecks. |
+| `vehicles.cpp/.h` | Drivable jeep, quad bike and armoured truck built from primitives with a sprung chassis (body roll and pitch), wheels, lights and details: gearbox per vehicle, handbrake drift, suspension, dust and skid marks, a headlight at night, engine sound, obstacle rays, roadkills, a mounted gun with heat, a chase camera with speed FOV and shake, damage shared with the driver, wrecks. |
 | `combat.cpp` | `ZamaGame`'s close combat and scoring: knife, grenades, explosions, enemy rockets, airstrikes, combo, multi-kill medals, killstreaks, weather particles, the loadout from the Armoury, and how a mission ends. |
 | `progress.cpp/.h` | The career saved to `user://profile.cfg`: XP and 30 ranks, credits, Armoury upgrades, stars and records per level, 25 achievements, three daily orders picked from the date, the login streak. `Session` carries the chosen level and the last result across scene reloads. No real-money purchases, no random rewards. |
 | `menu.cpp/.h` | Main menu, mission select, Armoury, orders and medals, settings and the results screen, drawn in code; mouse, keyboard and gamepad. |
@@ -224,9 +229,9 @@ Not ported yet (phase 2): doors, other loot (cash, scope and magazine upgrades, 
 
 **Phase 5: release**
 
-- Play Store: tag `v*` in CI → build → sign → upload with the Play publisher service account, like the other apps.
-- Windows: Steam or itch.io build.
-- iOS later: needs a Mac to build the `.framework`, and the Mobile renderer runs on Metal through MoltenVK.
+- CI is in place (`.github/workflows/build.yml`): every push and pull request builds the native library for Linux, Windows, Android and iOS, smoke-tests it with `--sound-test`, and exports Linux, Windows, Android (debug APK, release APK) and an unsigned iPhone build. Signing turns on when the repository secrets listed in the README are set.
+- Still to do: Play Store upload from a `v*` tag with the Play publisher service account, like the other apps; an App Store or TestFlight upload; a Steam or itch.io build for Windows.
+- iOS: the library is built as a `.dylib` with the `ios-arm64-*` presets on macOS; Godot packs it into the Xcode project. The Mobile renderer runs on Metal.
 
 ## 8. Risks and how to check them
 
