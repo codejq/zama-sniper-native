@@ -21,6 +21,10 @@ FetchContent_MakeAvailable(godot-cpp)
 file(GLOB_RECURSE ZAMA_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/native/src/*.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/native/src/*.h")
 add_library(zama SHARED ${ZAMA_SOURCES})
 target_link_libraries(zama PRIVATE godot-cpp)
+if(ANDROID)
+    # Google Play requires 16 KB page alignment for native code (Android 15+ devices).
+    target_link_options(zama PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,-z,common-page-size=16384")
+endif()
 
 get_target_property(GODOTCPP_SUFFIX godot-cpp GODOTCPP_SUFFIX)
 set(ZAMA_BIN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/game/bin")
