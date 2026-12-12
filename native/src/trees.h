@@ -18,8 +18,9 @@ struct TreeMeshes {
 	float height = 10.0f;
 };
 
-TreeMeshes make_fir(uint64_t seed);
-TreeMeshes make_broadleaf(uint64_t seed);
+struct WorldStyle;
+TreeMeshes make_fir(uint64_t seed, const WorldStyle &style);
+TreeMeshes make_broadleaf(uint64_t seed, const WorldStyle &style);
 
 // One grass clump (14 blades, 2 segments each). UV.y = 0 at the root, 1 at the tip.
 godot::Ref<godot::ArrayMesh> make_grass_clump();

@@ -6,6 +6,7 @@
 #include "common.h"
 #include "quality.h"
 
+#include "levels.h"
 #include "trees.h"
 
 #include <godot_cpp/classes/fast_noise_lite.hpp>
@@ -51,6 +52,11 @@ public:
 	bool is_water(float x, float z) const { return height_at(x, z) < WATER_LEVEL + 0.3f; }
 	bool in_bounds(float x, float z, float margin = 8.0f) const;
 	godot::Vector3 ground(float x, float z) const { return godot::Vector3(x, height_at(x, z), z); }
+
+	// The deepest-water test: the lake floor is below this; lava burns here.
+	bool in_lava(const godot::Vector3 &feet) const { return lava_ && feet.y < WATER_LEVEL + 0.25f && is_water(feet.x, feet.z); }
+	struct Lake { godot::Vector3 center; float radius; };
+	const std::vector<Lake> &lakes() const { return lakes_; }
 
 	const std::vector<House> &houses() const { return houses_; }
 	godot::Vector3 village_center() const { return village_; }
@@ -101,8 +107,10 @@ private:
 	godot::Ref<godot::FastNoiseLite> detail_;
 	godot::Ref<godot::FastNoiseLite> forest_;
 	godot::Vector3 village_;
-	godot::Vector3 lake_;
-	float lake_radius_ = 38.0f;
+	std::vector<Lake> lakes_;
+	bool lava_ = false;
+	float plateau_inner_ = 42.0f, plateau_outer_ = 70.0f;   // village flattening
+	const WorldStyle &style_;
 	std::vector<House> houses_;
 	std::vector<Trap> traps_;
 	godot::Node3D *trap_markers_ = nullptr;

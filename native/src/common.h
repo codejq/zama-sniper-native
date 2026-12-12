@@ -21,6 +21,7 @@ inline godot::String U(const char *utf8) { return godot::String::utf8(utf8); }
 constexpr uint32_t LAYER_WORLD = 1u << 0;     // terrain, houses, trees, rocks
 constexpr uint32_t LAYER_PLAYER = 1u << 1;
 constexpr uint32_t LAYER_ROBOT = 1u << 2;
+constexpr uint32_t LAYER_VEHICLE = 1u << 4;
 constexpr uint32_t LAYER_CIVILIAN = 1u << 3;
 
 constexpr float GRAVITY = 9.8f;
@@ -38,6 +39,12 @@ struct TouchState {
 	bool jump = false;            // edge
 	bool crouch_toggle = false;   // edge
 	bool reload = false;          // edge
+	bool melee = false;           // edge
+	bool grenade = false;         // edge
+	bool interact = false;        // edge (enter / leave a vehicle, plant a charge)
+	bool brake = false;           // held: the vehicle's handbrake
+	bool fire_held = false;       // held: automatic guns and the vehicle gun keep firing
+	bool weapon_next = false;     // edge: next weapon
 	bool active = false;          // any touch input seen this session
 };
 

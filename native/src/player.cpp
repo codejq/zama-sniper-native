@@ -183,7 +183,7 @@ void Player::setup(ZamaGame *game, TouchState *touch, float view_distance) {
 	game_ = game;
 	touch_ = touch;
 	set_collision_layer(LAYER_PLAYER);
-	set_collision_mask(LAYER_WORLD | LAYER_ROBOT | LAYER_CIVILIAN);
+	set_collision_mask(LAYER_WORLD | LAYER_ROBOT | LAYER_CIVILIAN | LAYER_VEHICLE);
 	set_floor_max_angle(0.85f);
 	set_floor_snap_length(0.4f);
 
@@ -611,6 +611,22 @@ void Player::step(double delta_d) {
 	}
 	RifleState &rs = rifle_state_;
 	const bool captured = in->get_mouse_mode() == Input::MOUSE_MODE_CAPTURED;
+	if (driving_) {
+		// In a vehicle: the vehicle moves him and fires its own gun; health still mends.
+		set_velocity(Vector3());
+		view_model_->set_visible(false);
+		if (body_) body_->set_visible(false);
+		since_hurt_ += delta;
+		hurt_flash_ = std::max(0.0f, hurt_flash_ - delta * 2.0f);
+		if (since_hurt_ > HEALTH_DELAY && health_ < max_health_) health_ = std::min(max_health_, health_ + HEALTH_RATE * delta);
+		// Look round from the seat: gamepad right stick and the arrow-key look keys.
+		float lx = in->get_action_strength("pad_look_right") - in->get_action_strength("pad_look_left");
+		float ly = in->get_action_strength("pad_look_down") - in->get_action_strength("pad_look_up") +
+				in->get_action_strength("look_down") - in->get_action_strength("look_up");
+		if (lx != 0.0f || ly != 0.0f) look(lx * 2.6f * delta, ly * 1.6f * delta);
+		pitch_ = std::clamp(pitch_, -0.7f, 0.5f);
+		return;
+	}
 
 	// ---- Look: mouse (in _unhandled_input), touch, arrow keys, gamepad stick ----
 	manual_look_ = std::max(0.0f, manual_look_ - delta);
@@ -775,7 +791,8 @@ void Player::step(double delta_d) {
 	if (in->is_action_just_pressed("weapon3")) select_gun(1);
 	if (in->is_action_just_pressed("weapon4")) select_gun(2);
 	if (in->is_action_just_pressed("weapon5")) select_gun(3);
-	if (in->is_action_just_pressed("switch_weapon")) cycle_weapon(1);
+	if (in->is_action_just_pressed("switch_weapon") || touch_->weapon_next) cycle_weapon(1);
+	touch_->weapon_next = false;
 	switch_timer_ = std::max(0.0f, switch_timer_ - delta);
 	const bool ready = switch_timer_ <= 0;
 
@@ -788,7 +805,7 @@ void Player::step(double delta_d) {
 	if (rs.reload_time > 0) {
 		rs.reload_time -= delta;
 		if (rs.reload_time <= 0) {
-			int loaded = std::min(RifleState::MAG - rs.magazine, rs.reserve);
+			int loaded = std::min(rs.mag - rs.magazine, rs.reserve);
 			rs.magazine += loaded;
 			rs.reserve -= loaded;
 			rs.reload_time = 0;
@@ -807,7 +824,7 @@ void Player::step(double delta_d) {
 		}
 	}
 	bool weapon_reloading = rifle ? rs.reloading() : cs.reloading();
-	if (weapon_reloading && !was_reloading_) sound().reload(rifle ? RifleState::RELOAD : cs.spec().reload);
+	if (weapon_reloading && !was_reloading_) sound().reload(rifle ? rs.reload_total : cs.spec().reload);
 	was_reloading_ = weapon_reloading;
 	float aim_target = (aiming && !weapon_reloading) ? 1.0f : 0.0f;
 	aim += (aim_target - aim) * std::min(1.0f, delta * (rifle ? 9.0f : 12.0f));
@@ -849,7 +866,7 @@ void Player::step(double delta_d) {
 	bool scoped_in = rifle ? rs.aim > 0.85f : (cs.type == Gun::Marksman && cs.aim > 0.85f);
 	view_model_->set_visible(!scoped_in && !(body_ && body_->is_visible()));
 	float sway_x = std::sin(bob_) * 0.008f * std::min(1.0f, hs / 3.3f);
-	float reload_total = rifle ? RifleState::RELOAD : cs.spec().reload;
+	float reload_total = rifle ? rs.reload_total : cs.spec().reload;
 	float reload_left = rifle ? rs.reload_time : cs.reload_time;
 	float reload_dip = weapon_reloading ? std::sin(std::min(1.0f, (reload_total - reload_left) / reload_total) * 3.14159f) * 0.12f : 0.0f;
 	float switch_dip = std::sin(std::min(1.0f, switch_timer_ / 0.45f) * 3.14159f) * 0.35f;
@@ -869,10 +886,26 @@ void Player::step(double delta_d) {
 			if (body_flash_) body_flash_->set_visible(false);
 		}
 	}
+	// ---- Close combat: knife (F / LB) and grenades (G / RB), when not aiming ----
+	melee_cooldown_ = std::max(0.0f, melee_cooldown_ - delta);
+	grenade_cooldown_ = std::max(0.0f, grenade_cooldown_ - delta);
+	melee_anim_ = std::max(0.0f, melee_anim_ - delta);
+	if (aim < 0.5f && ready) {
+		if ((in->is_action_just_pressed("melee") || touch_->melee) && melee_cooldown_ <= 0) melee();
+		if ((in->is_action_just_pressed("grenade") || touch_->grenade) && grenade_cooldown_ <= 0) throw_grenade();
+	}
+	touch_->melee = touch_->grenade = false;
+	if (melee_anim_ > 0) {
+		// A quick stab forward with the whole view model.
+		float k = std::sin((1.0f - melee_anim_ / 0.35f) * 3.14159f);
+		view_model_->set_position(view_model_->get_position() + Vector3(-0.05f * k, 0.05f * k, -0.3f * k));
+		view_model_->set_rotation(view_model_->get_rotation() + Vector3(-0.4f * k, 0.3f * k, 0));
+	}
+
 	bool want_reload = in->is_action_just_pressed("reload") || touch_->reload;
 	touch_->reload = false;
 	if (rifle) {
-		if (want_reload && !rs.reloading() && rs.magazine < RifleState::MAG && rs.reserve > 0) rs.reload_time = RifleState::RELOAD;
+		if (want_reload && !rs.reloading() && rs.magazine < rs.mag && rs.reserve > 0) rs.reload_time = rs.reload_total;
 	} else if (want_reload && !cs.reloading() && cs.magazine < cs.spec().mag && cs.reserve > 0) {
 		cs.reload_time = cs.spec().reload;
 	}
@@ -886,7 +919,7 @@ void Player::step(double delta_d) {
 	} else {
 		rs.resupply_timer = 0;
 	}
-	if (rifle && rs.magazine == 0 && rs.reserve > 0 && rs.cooldown <= 0 && !rs.reloading()) rs.reload_time = RifleState::RELOAD;
+	if (rifle && rs.magazine == 0 && rs.reserve > 0 && rs.cooldown <= 0 && !rs.reloading()) rs.reload_time = rs.reload_total;
 	if (!rifle && cs.magazine == 0 && cs.reserve > 0 && !cs.reloading()) cs.reload_time = cs.spec().reload;
 
 	bool can_shoot = ready && (captured || using_pad_ || touch_->active);
@@ -895,7 +928,8 @@ void Player::step(double delta_d) {
 		bool want_fire = (in->is_action_just_pressed("fire") && can_shoot) || touch_->fire;
 		if (autopilot) want_fire = std::fmod(autopilot_time_, 3.0f) < delta;
 		if (want_fire && ready) fire();
-	} else if (((cs.spec().automatic ? in->is_action_pressed("fire") : in->is_action_just_pressed("fire")) && can_shoot) || touch_->fire) {
+	} else if (((cs.spec().automatic ? in->is_action_pressed("fire") : in->is_action_just_pressed("fire")) && can_shoot) || touch_->fire ||
+			(cs.spec().automatic && touch_->fire_held)) {
 		fire_carbine(); // carbine and SMG: automatic while held; shotgun and DMR: one shot per press
 	}
 	touch_->fire = false;
@@ -905,7 +939,7 @@ void Player::step(double delta_d) {
 	hurt_flash_ = std::max(0.0f, hurt_flash_ - delta * 2.0f);
 	if (in->is_action_just_pressed("medkit") && !is_dead()) {
 		if (medkits_ <= 0) game_->show_message("NO MEDKITS LEFT", 1.5f);
-		else if (health_ >= MAX_HEALTH - 1.0f) game_->show_message("HEALTH IS FULL", 1.2f);
+		else if (health_ >= max_health_ - 1.0f) game_->show_message("HEALTH IS FULL", 1.2f);
 		else if (heal_left_ <= 0) {
 			medkits_--;
 			heal_left_ = MEDKIT_HEAL;
@@ -915,17 +949,17 @@ void Player::step(double delta_d) {
 	if (heal_left_ > 0) {
 		float h = std::min(heal_left_, MEDKIT_HEAL / MEDKIT_TIME * delta);
 		heal_left_ -= h;
-		health_ = std::min(MAX_HEALTH, health_ + h);
-		if (health_ >= MAX_HEALTH) heal_left_ = 0;
+		health_ = std::min(max_health_, health_ + h);
+		if (health_ >= max_health_) heal_left_ = 0;
 	}
-	if (since_hurt_ > HEALTH_DELAY && health_ < MAX_HEALTH) health_ = std::min(MAX_HEALTH, health_ + HEALTH_RATE * delta);
+	if (since_hurt_ > HEALTH_DELAY && health_ < max_health_) health_ = std::min(max_health_, health_ + HEALTH_RATE * delta);
 }
 
 void Player::fire() {
 	RifleState &rs = rifle_state_;
 	if (rs.reloading() || rs.cooldown > 0) return;
 	if (rs.magazine <= 0) {
-		if (rs.reserve > 0) rs.reload_time = RifleState::RELOAD;
+		if (rs.reserve > 0) rs.reload_time = rs.reload_total;
 		else sound().dry_fire();
 		return;
 	}
@@ -1003,7 +1037,7 @@ void Player::launch(const Vector3 &dir, float speed, float body_damage, float he
 	b.pos = eye;
 	b.vel = (flat * std::cos(pitch) + Vector3(0, std::sin(pitch), 0)) * speed;
 	b.speed = speed;
-	const float power = boosts_[BOOST_DAMAGE] > 0 ? 2.0f : 1.0f;   // Double Damage gift
+	const float power = (boosts_[BOOST_DAMAGE] > 0 ? 2.0f : 1.0f) * damage_mult_;   // Double Damage gift, rifling upgrade
 	b.body_damage = body_damage * power;
 	b.head_damage = head_damage * power;
 	bullets_.push_back(b);
@@ -1054,6 +1088,11 @@ void Player::face(const Vector3 &point) {
 
 void Player::damage(float amount, const Vector3 &from) {
 	if (god_mode || is_dead() || fell_in_trap()) return;
+	if (driving_) {
+		amount = game_->vehicle_absorb(amount);   // the vehicle's armour takes most of it
+		if (amount <= 0.0f) return;
+	}
+	game_->player_hurt(amount);
 	if (boosts_[BOOST_SKIN] > 0) amount *= 0.5f;   // Iron Skin gift
 	// Armour plates soak up part of each hit while they last.
 	float absorbed = std::min(armor_, amount * ARMOR_ABSORB);
@@ -1423,6 +1462,71 @@ Vector3 Player::shot_direction() {
 	Vector3 p = hit.is_empty() ? far : Vector3(hit["position"]);
 	Vector3 d = p - eye_position();
 	return d.length() > 0.5f ? d.normalized() : fwd;
+}
+
+} // namespace zama
+
+namespace zama {
+
+void Player::apply_loadout(const Loadout &l) {
+	max_health_ = l.max_health;
+	health_ = max_health_;
+	armor_ = std::min(MAX_ARMOR, l.start_armor);
+	damage_mult_ = l.damage;
+	rifle_state_.mag = RifleState::MAG + l.extra_mag;
+	rifle_state_.magazine = rifle_state_.mag;
+	rifle_state_.reload_total = RifleState::RELOAD * l.reload;
+	rifle_state_.zoom_levels = std::clamp(l.zoom_levels, 1, 3);
+	grenades_ = max_grenades_ = l.grenades;
+	medkits_ = l.medkits;
+}
+
+void Player::set_driving(bool on) {
+	if (on == driving_) return;
+	driving_ = on;
+	set_velocity(Vector3());
+	if (on) {
+		set_stance(Stance::Stand);
+		rifle_state_.aim = 0;
+		for (CarbineState &g : guns_) g.aim = 0;
+		scope_toggled_ = false;
+		set_collision_layer(0);
+		set_collision_mask(0);
+		if (view_model_) view_model_->set_visible(false);
+		if (body_) body_->set_visible(false);
+	} else {
+		set_collision_layer(LAYER_PLAYER);
+		set_collision_mask(LAYER_WORLD | LAYER_ROBOT | LAYER_CIVILIAN | LAYER_VEHICLE);
+		camera_->make_current();
+		pitch_ = 0;
+	}
+}
+
+void Player::melee() {
+	melee_cooldown_ = 0.6f;
+	melee_anim_ = 0.35f;
+	Vector3 fwd = -get_global_transform().basis.get_column(2);
+	fwd.y = 0;
+	fwd = fwd.normalized();
+	game_->melee_attack(get_global_position(), fwd);
+}
+
+void Player::throw_grenade() {
+	if (grenades_ <= 0) {
+		game_->show_message("NO GRENADES LEFT", 1.2f);
+		grenade_cooldown_ = 0.5f;
+		return;
+	}
+	grenades_--;
+	grenade_cooldown_ = 0.9f;
+	melee_anim_ = 0.3f;
+	Basis cam = camera_->get_global_transform().basis;
+	Vector3 dir = -cam.get_column(2);
+	Vector3 from = eye_position() + dir * 0.6f + Vector3(0, 0.1f, 0);
+	// Thrown up and out: a little over 30 m on flat ground.
+	Vector3 vel = dir * 15.0f + Vector3(0, 5.0f, 0) + get_velocity() * 0.5f;
+	game_->throw_grenade(from, vel);
+	game_->show_message(vformat(U("GRENADE OUT · %d LEFT"), grenades_), 1.2f);
 }
 
 } // namespace zama

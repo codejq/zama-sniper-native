@@ -63,6 +63,9 @@ public:
 	int alive() const;
 	int total() const { return int(tanks_.size()); }
 	const std::vector<Tank> &list() const { return tanks_; }
+	std::vector<Tank> &list() { return tanks_; }
+	// A fireball and smoke (and its sound) at `at`; size 1 is a shell burst.
+	void explode(const godot::Vector3 &at, float size);
 
 private:
 	struct Shell { godot::Vector3 from, to; float flight = 0, age = 0; godot::MeshInstance3D *mesh = nullptr; };
@@ -72,7 +75,6 @@ private:
 	void place(Tank &t);
 	void pose(Tank &t, float time);
 	bool fire(Tank &t, Player &player, Shell &out);
-	void explode(const godot::Vector3 &at, float size);
 	bool clear_line(const godot::Vector3 &from, const godot::Vector3 &to, godot::Vector3 *hit) const;
 	std::vector<std::vector<godot::Vector3>> plan_routes(int count, Rng &rng) const;
 

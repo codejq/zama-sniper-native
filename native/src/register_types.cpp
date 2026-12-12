@@ -6,6 +6,7 @@
 #include "game.h"
 #include "hud.h"
 #include "materials.h"
+#include "menu.h"
 #include "player.h"
 
 #include <gdextension_interface.h>
@@ -27,6 +28,7 @@ void initialize_zama_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_RUNTIME_CLASS(zama::Civilian);
 	GDREGISTER_RUNTIME_CLASS(zama::Hud);
 	GDREGISTER_RUNTIME_CLASS(zama::TouchControls);
+	GDREGISTER_RUNTIME_CLASS(zama::Menu);
 }
 
 void uninitialize_zama_module(ModuleInitializationLevel p_level) {

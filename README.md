@@ -2,6 +2,8 @@
 
 Zama Sniper: Open World rebuilt on **Godot 4.7 with C++** (GDExtension). It has a Forward+ renderer on desktop and a Mobile renderer on phones, with quality presets and AI level of detail, so it stays smooth on old CPUs and phones.
 
+It is a campaign of **seven missions in seven worlds**, with vehicles to drive, close combat, a career with ranks, an Armoury, stars and daily orders, and a graphics preset that runs on computers with no graphics card.
+
 The full plan, architecture and roadmap are in **[docs/PLAN.md](docs/PLAN.md)**.
 
 ## Quick start (Windows)
@@ -26,6 +28,44 @@ tools\godot\Godot_v4.7.2-stable_win64_console.exe --headless --path game --impor
 
 **Art.** The art is already in `game/assets`. To download it again or change it, run `py -3 tools/fetch_assets.py` (needs Pillow; the rifle step needs Node.js).
 
+**No graphics card?** Run `tools\run-cpu.cmd` (Windows) or `tools/run-cpu.sh` (Linux). It starts the game on the OpenGL compatibility renderer with the Potato preset. The game also notices a software renderer by itself and switches (see below).
+
+## Campaign: seven worlds
+
+The game opens on the main menu. Each mission is its own world, built from the same generator with a different land, sky, weather, enemy mix and goal. Finishing a mission unlocks the next one (later ones also need a rank).
+
+| # | World | Look and weather | Goal | Vehicles |
+| --- | --- | --- | --- | --- |
+| 1 | Green Valley | Summer valley, photo sky | Eliminate every robot, soldier and tank | jeep |
+| 2 | Dust Ridge | Desert ridges, sandstorm dust | Destroy the 6-tank armoured column | 2 jeeps, quad bike |
+| 3 | Frost Pass | Snowy pine pass, falling snow | Take out 3 gold-crested commanders | 2 quad bikes |
+| 4 | Marsh Delta | Wet marsh with ponds, rain | Blow up 4 fuel depots | 2 quad bikes |
+| 5 | Autumn Highlands | Red and gold forest at sunset, falling leaves | Steal the intel from the far house and reach the extraction flare | 2 jeeps, quad bike |
+| 6 | Ash Wastes | Volcanic rock and a lava lake (it kills), falling ash | Hold the radio mast for 3:30 while waves hunt you | jeep, armoured truck |
+| 7 | Iron Citadel | A walled town at night, lit windows, rain | Bring down the Warlord, a giant rocket-firing mech | 2 jeeps, quad bike, armoured truck |
+
+Each mission has three stars: finish it, finish under the par time, and a bonus challenge (no civilians hurt, 3 vehicle kills, 3 headshots, 2 knife kills, take under 100 damage, 45 % accuracy, or a 200 m kill).
+
+## Career and rewards
+
+Everything is earned by playing. There is nothing to buy with real money, no random boxes and no gambling; every reward is shown before you earn it.
+
+- **Score and combo:** kills give points (headshots, knife kills, long shots and kills on unaware enemies add bonuses). Kills within 5 s of each other build a combo up to x5. Two, three or four kills within 2 s give DOUBLE KILL, TRIPLE KILL and RAMPAGE medals.
+- **Killstreaks:** every 6 kills without dying earns, in turn, a recon drone (marks every enemy within 200 m for 25 s), an airstrike on the largest enemy group, and a supply drop.
+- **Rank:** 30 ranks from Recruit up, from XP earned in missions. The results screen shows stars, XP, credits, promotions, medals and records.
+- **Armoury:** spend credits on 9 upgrades (damage, 12x scope, magazine, reload, health, armour, grenades, medkits, vehicle armour). Some need a rank.
+- **Daily orders:** three small goals a day with known rewards, and a bonus for playing on consecutive days.
+- **Medals:** 25 achievements, each worth 100 credits.
+
+The career is saved in `user://profile.cfg`. Settings > Reset career starts again.
+
+## Vehicles and close combat
+
+- **Driving:** walk up to a jeep, quad bike or armoured truck and press E (pad: D-pad right). W / S drive, A / D steer, Space is the handbrake (slide round corners), E gets out. Each vehicle has its own gearbox (the gear shows on screen), engine sound, suspension, dust and skid marks, and a headlight at night. The vehicle follows the ground, stops at walls, trunks and deep water, and runs enemies down. Its armour takes most of each hit on you; if it is wrecked it explodes and throws you out.
+- **Mounted gun:** the jeep and the truck have a machine gun. Aim with the mouse (or right stick) and click (RT) to fire. It overheats if you hold it too long. Its rounds hurt tanks.
+- **Knife (F):** kills a soldier outright from up close and badly hurts a robot. On an enemy that hasn't noticed you, it is a silent takedown.
+- **Grenades (G):** thrown in an arc, they bounce and explode after 2.2 s. You start with 3 (more with upgrades). Careful: your own blast hurts you too, and civilians.
+
 ## Visual Studio
 
 Open the folder: **File → Open → Folder → `zama-sniper-native`**. Visual Studio reads `CMakePresets.json`.
@@ -41,7 +81,8 @@ Presets:
 | `windows-debug` | `libzama.windows.template_debug.x86_64.dll`: used by the editor and `tools\run.cmd` |
 | `windows-release` | `libzama.windows.template_release.x86_64.dll`: for exported builds |
 | `android-arm64-debug` / `android-arm64-release` | `libzama.android.<target>.arm64.so`: needs `ANDROID_NDK_ROOT` |
-| `linux-debug` | `libzama.linux.template_debug.x86_64.so` |
+| `linux-debug` / `linux-release` | `libzama.linux.<target>.x86_64.so` |
+| `ios-arm64-debug` / `ios-arm64-release` | `libzama.ios.<target>.arm64.dylib`: on a Mac with Xcode |
 
 After rebuilding the DLL, restart the game. The Godot editor reloads the extension by itself.
 
@@ -65,11 +106,14 @@ The keys are the same as the original browser game. Both layouts work at once.
 | C / Z | Crouch / prone |
 | Space | Jump |
 | R or Backspace | Reload; R also restarts after you die |
-| E, Enter, Numpad Enter | Interact |
+| E, Enter, Numpad Enter | Get in or out of a vehicle; skip the mission-complete screen |
+| F, mouse back button | Knife |
+| G, mouse forward button | Throw a grenade |
+| M | Back to the menu (while paused, dead or after the mission) |
 | H | Use a medkit (+80 health over 3 s) |
 | 1-5, Q, or the wheel when not aiming | 1 sniper rifle, 2 carbine, 3 SMG, 4 shotgun, 5 DMR; Q and the wheel go round the weapons you carry. Each gun is unlocked by taking one from a fallen enemy. |
 | Esc | Pause and release the mouse; click to resume |
-| F2 | Next quality preset (Low → Medium → High), saved |
+| F2 | Next quality preset (Potato → Low → Medium → High → Ultra), saved |
 | F3 | Performance line on or off |
 
 | Gamepad (Xbox names) | Action |
@@ -79,22 +123,27 @@ The keys are the same as the original browser game. Both layouts work at once.
 | RT | Fire (the pad rumbles) |
 | LT | Scope |
 | RB, or D-pad up / down | Zoom |
-| LB or L3 | Hold breath (L3 also sprints) |
-| A | Jump; restart after you die |
+| L3 | Sprint; hold breath while scoped |
+| LB | Throw a grenade |
+| R3 | Knife |
+| A | Jump (brake while driving); restart after you die |
 | B | Crouch |
-| R3 | Prone |
+| Back / View | Prone |
 | X | Reload |
 | Y | Switch weapon (rifle / carbine) |
-| D-pad right | Interact |
+| D-pad right | Get in or out of a vehicle |
 | D-pad left | Use a medkit |
-| Back / View | Third person / first person |
+| Share / Capture | Third person / first person |
 | Start | Pause; restart after you die |
 
-**Phones.** On phones and touch screens:
+**Phones, tablets and touch screens.** Touch controls are on from the start on Android and iOS. On a PC with a touch screen they appear the moment you touch it, and hide again when you use the keyboard, mouse or a pad.
 
-- a stick on the left moves you;
-- dragging on the right looks around;
-- buttons: FIRE, SCOPE, JUMP, CROUCH, RELOAD.
+- A stick on the left moves you; drag anywhere on the right to look around.
+- FIRE: tap for one shot, hold for automatic guns, and drag from it to aim while you fire.
+- SCOPE, JUMP, CROUCH, RELOAD, KNIFE, GRENADE, WEAPON (next gun) and a pause button (II).
+- Near a vehicle a DRIVE button shows. While driving, the stick drives and steers, BRAKE is the handbrake, EXIT gets out and FIRE works the mounted gun.
+- Paused or dead: RESUME, RETRY and MENU buttons. The Android back button opens the pause menu, or goes back a page in the menus.
+- Buttons stay clear of the notch and rounded corners, and the phone vibrates on hits and explosions.
 
 
 ### Spike traps, gifts and civilians
@@ -102,6 +151,15 @@ The keys are the same as the original browser game. Both layouts work at once.
 - **Spike traps:** about 45 pits across the valley, some beside the paths to the houses. Each is a dark 2 m hole with stakes and a log frame. Step in and the sniper falls to his death; press R to play the same level again (same seed, same map).
 - **Gifts:** one wrapped present in every house, each a different kind: First Aid (full health), Medkits (+2), Ammo Crate, Armour Vest, Double Damage (60 s), Swift Boots (+35 % speed, 60 s), Iron Skin (half damage taken, 45 s), Trap Finder (every pit glows red, 90 s). Walk into it to take it; effects still running are listed above the health bar.
 - **Civilians:** shooting a civilian, child or dog costs half your power (health and armour).
+
+### Computers without a graphics card
+
+- **Potato preset:** made for computers whose processor draws the graphics. 60 % resolution, no shadows, a 220 m view, a third of the trees, no grass, fewer enemies and civilians, light weather particles.
+- **Detected on first run:** when the graphics are drawn in software (llvmpipe, SwiftShader, Microsoft Basic Render Driver and similar), the game picks Potato.
+- **Automatic renderer switch:** if such a computer starts on the Forward+ renderer (Vulkan in software is very slow), the game saves Potato, writes `override.cfg` beside an exported game so later launches start on the OpenGL compatibility renderer, and restarts itself on it.
+- **Ultra:** on a strong graphics card, Ultra adds 4 shadow cascades with an 8192 map, a 720 m view, screen-space indirect light and volumetric fog light shafts in the worlds that have them.
+
+Tested here with Mesa llvmpipe (no GPU): every world runs on the compatibility renderer with Potato or Low.
 
 ### Auto quality on slow graphics cards
 
@@ -138,7 +196,7 @@ If it is still under 28 FPS after every step (or the processor is the limit), an
 - **Windows Shift question**: holding or tapping Shift no longer brings up the Sticky Keys / Filter Keys question while the game runs (the shortcut is switched off and restored when the game closes; if you use those features they stay on).
 - **Health**: the sniper has 200 health. It comes back by itself (5 a second) after 8 s without being hit. You start with 3 medkits (carry up to 5); each heals 80 over 3 s. Every carbine you take from a fallen enemy comes with a medkit.
 - **Guards and hunters**: two squads in three guard their own ground: they patrol, fight and take cover within 25 m of their post and never chase you across the valley, so you have to go and find them. The other squads hunt as before: they come when they hear shots or get a radio call.
-- **Tanks**: six patrol, one round the village and the rest on loops across open country. They spot you like the robots do, turn the turret, stop and shell you from 35 m or closer (3.5 m splash), and hear gunfire up to 90 m away. They take 4 rifle hits (400 armour: 100 per rifle round, 25 per carbine round). You win when every robot, soldier and tank is down.
+- **Tanks**: each mission has its own number (six in Dust Ridge), one round the village and the rest on loops across open country. They spot you like the robots do, turn the turret, stop and shell you from 35 m or closer (3.5 m splash), and hear gunfire up to 90 m away. They take 4 rifle hits (400 armour: 100 per rifle round, 25 per carbine or mounted-gun round); grenades hurt them too.
 - **Civilians**: about half live round the village houses and run indoors; the rest are families out in the valley (one in sight of the start) who run from gunfire and crouch. Households mix adults and children in everyday clothes, and many have a dog. Civilians show their faces; soldiers wear balaclavas. Don't shoot them.
 
 ## Command-line options
@@ -147,7 +205,13 @@ Put these after `--`, for example `tools\run.cmd -- --quality=low --seed=7`.
 
 | Option | Effect |
 | --- | --- |
-| `--quality=low\|medium\|high` | Force a preset (otherwise it is detected on first run and saved). |
+| `--quality=potato\|low\|medium\|high\|ultra` | Force a preset (otherwise it is detected on first run and saved). |
+| `--level=N` | Play mission N (1-7) straight away, skipping the menu (locked missions too). |
+| `--menu`, `--menu-page=N` | Open the menu (the default with no other option), on page N (0 main, 1 missions, 2 Armoury, 3 orders and medals, 4 settings). |
+| `--at-vehicle` | Start in the mission's first vehicle. |
+| `--melee-at=S`, `--grenade-at=S` | Use the knife or throw a grenade at that time (for testing). |
+| `--win-at=S` | Win the mission at that time and go to the results screen (for testing; it does count towards the career). |
+| `--no-renderer-switch` | Stay on Forward+ even with a software renderer. |
 | `--seed=N` | World and enemy layout seed (default 1). The same seed gives the same world. |
 | `--at-trap` | Start 6 m from a spike trap, facing it. |
 | `--at-gift=N` | Start inside house N, facing its gift. |
@@ -169,12 +233,48 @@ Put these after `--`, for example `tools\run.cmd -- --quality=low --seed=7`.
 | `--fire-at=SECONDS` | Fire one shot at that time (with `--spawn=robot` / `soldier`: watch the kill, the drop and the squad taking cover). |
 | `--carbine` | Start with the carbine in hand. |
 | `--where` | Print the player's and every civilian's position. |
+| `--touch` | Show the phone touch controls on a PC. |
+| `--vehicle=N` | With `--at-vehicle`: start in vehicle N of the mission. |
+| `--drive-test` | Drive the vehicle by itself (throttle, turns, handbrake) for checking how it handles. |
+| `--sound-test=PATH.wav` | Render every action sound to a WAV file, print its levels, then quit. Used as the CI smoke test. |
 
 To try the phone renderer on a PC, add Godot's own flag **before** `--`:
 
 ```powershell
 tools\run.cmd --rendering-method mobile -- --quality=low
 ```
+
+## Phones: Android and iOS
+
+The game uses the Mobile renderer on phones and the same C++ code as on desktop.
+
+- **Android:** build both Android presets (needs `ANDROID_NDK_ROOT`), then in Godot use Project > Export > Android. The presets in `game/export_presets.cfg` make an arm64 APK.
+- **iOS:** on a Mac with Xcode, build `ios-arm64-release` (and `ios-arm64-debug`), then export the iOS preset. Godot writes an Xcode project; open it, pick your team and run it on a device.
+
+## Building in GitHub Actions
+
+`.github/workflows/build.yml` runs on every push to `main`, on pull requests, and by hand (Actions > Build > Run workflow). It:
+
+1. builds the C++ library for Linux, Windows, Android (debug and release) and iOS;
+2. imports the project and runs `--sound-test` as a smoke test;
+3. exports Linux and Windows builds, an Android debug APK and an Android release APK;
+4. on macOS, exports the Xcode project and compiles it for iPhone without signing.
+
+The builds are under the run's **Artifacts**. With no secrets set, everything still builds: the Android release APK is unsigned and the iOS app is unsigned, so it can't be installed on a phone as it is.
+
+To sign, add these under Settings > Secrets and variables > Actions:
+
+| Secret | What it is |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | Your Android release keystore file, base64 encoded (`base64 -w0 release.keystore`) |
+| `ANDROID_KEYSTORE_ALIAS` | The key alias in that keystore |
+| `ANDROID_KEYSTORE_PASSWORD` | The keystore password |
+| `APPLE_TEAM_ID` | Your Apple Developer team ID (10 characters) |
+| `IOS_P12_BASE64` | Your Apple distribution certificate and key as a .p12 file, base64 encoded |
+| `IOS_P12_PASSWORD` | The .p12 password |
+| `IOS_PROVISION_PROFILE_BASE64` | The provisioning profile for `com.codejq.zamasniper`, base64 encoded |
+
+With the Android secrets the workflow makes a signed release APK. With the Apple secrets it also makes a signed Xcode archive.
 
 ## Licence and credits
 

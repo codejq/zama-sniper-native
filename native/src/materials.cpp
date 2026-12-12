@@ -1,4 +1,5 @@
 #include "materials.h"
+#include "levels.h"
 
 #include <godot_cpp/classes/fast_noise_lite.hpp>
 #include <godot_cpp/classes/noise_texture2d.hpp>
@@ -113,7 +114,7 @@ Ref<StandardMaterial3D> Materials::pbr(const char *base, float uv_scale, const C
 }
 
 Ref<Material> Materials::terrain(bool detail) {
-	std::string k = key("terrain", Color(), detail ? 1 : 0);
+	std::string k = key("terrain", Color(), detail ? 1 : 0, float(Levels::current_index()));
 	if (auto m = cached<Material>(k); m.is_valid()) return m;
 	Ref<ShaderMaterial> m = shader_material("terrain.gdshader");
 	const char *layers[4] = { "grass", "rock", "dirt", "sand" };
@@ -122,6 +123,12 @@ Ref<Material> Materials::terrain(bool detail) {
 		m->set_shader_parameter(String(l) + "_normal", texture(String("res://assets/textures/ground_") + l + "_normal.jpg"));
 	}
 	m->set_shader_parameter("high_detail", detail);
+	const WorldStyle &st = Levels::style();
+	m->set_shader_parameter("grass_tint", st.grass_tint);
+	m->set_shader_parameter("rock_tint", st.rock_tint);
+	m->set_shader_parameter("dirt_tint", st.dirt_tint);
+	m->set_shader_parameter("sand_tint", st.sand_tint);
+	m->set_shader_parameter("snow_amount", st.snow);
 	cache()[k] = m;
 	return m;
 }
@@ -138,17 +145,19 @@ Ref<Material> Materials::foliage(const char *card, const Color &tint, float wind
 }
 
 Ref<Material> Materials::grass(float fade_start, float fade_end) {
-	std::string k = key("grass", Color(), fade_start, fade_end);
+	std::string k = key("grass", Color(), fade_start, fade_end + 1000.0f * Levels::current_index());
 	if (auto m = cached<Material>(k); m.is_valid()) return m;
 	Ref<ShaderMaterial> m = shader_material("grass.gdshader");
 	m->set_shader_parameter("fade_start", fade_start);
 	m->set_shader_parameter("fade_end", fade_end);
+	m->set_shader_parameter("root_color", Levels::style().grass_root);
+	m->set_shader_parameter("tip_color", Levels::style().grass_tip);
 	cache()[k] = m;
 	return m;
 }
 
-Ref<Material> Materials::water() {
-	std::string k = key("water", Color());
+Ref<Material> Materials::water(bool lava) {
+	std::string k = key("water", Color(), lava ? 1.0f : 0.0f);
 	if (auto m = cached<Material>(k); m.is_valid()) return m;
 	Ref<ShaderMaterial> m = shader_material("water.gdshader");
 	// Ripple normal map generated from noise (no texture file needed).
@@ -165,6 +174,7 @@ Ref<Material> Materials::water() {
 	tex->set_bump_strength(6.0f);
 	tex->set_noise(noise);
 	m->set_shader_parameter("ripples", tex);
+	m->set_shader_parameter("lava", lava);
 	cache()[k] = m;
 	return m;
 }

@@ -4,7 +4,10 @@
 
 #include "actors.h"
 #include "hud.h"
+#include "levels.h"
+#include "menu.h"
 #include "player.h"
+#include "progress.h"
 
 #include "materials.h"
 #include <godot_cpp/classes/physics_direct_space_state3d.hpp>
@@ -53,13 +56,15 @@ void ZamaGame::parse_args() {
 		String a = args[i];
 		String v = a.get_slice("=", 1);
 		if (a.begins_with("--quality=")) {
-			forced_quality_ = v == "low" ? 0 : (v == "high" ? 2 : 1);
+			QualityLevel ql;
+			if (Quality::parse(v, &ql)) forced_quality_ = int(ql);
 		} else if (a.begins_with("--max-fps=")) {
 			Engine::get_singleton()->set_max_fps(v.to_int());   // pretend to be a slow machine
 		} else if (a == "--no-auto") {
 			auto_quality_ = false;
 		} else if (a.begins_with("--seed=")) {
 			seed_ = uint64_t(v.to_int());
+			seed_set_ = true;
 		} else if (a.begins_with("--bench=")) {
 			bench_seconds_ = float(v.to_float());
 		} else if (a.begins_with("--shot=")) {
@@ -78,8 +83,23 @@ void ZamaGame::parse_args() {
 		} else if (a.begins_with("--spawn=civilian")) {
 			spawn_civilian_ = true;
 			if (a.contains(":")) civilian_index_ = a.get_slice(":", 1).to_int();
+		} else if (a.begins_with("--win-at=")) {
+			win_at_ = v.to_float();   // debug: win the mission at this time (tests the results screen)
+		} else if (a.begins_with("--grenade-at=")) {
+			grenade_at_ = v.to_float();   // debug: throw a grenade at this time
+		} else if (a.begins_with("--melee-at=")) {
+			melee_at_ = v.to_float();   // debug: knife attack at this time
 		} else if (a.begins_with("--fire-at=")) {
 			fire_at_ = v.to_float();
+		} else if (a.begins_with("--level=")) {
+			cli_level_ = std::clamp(int(v.to_int()) - 1, 0, LEVEL_COUNT - 1);
+		} else if (a == "--menu") {
+			cli_menu_ = true;
+		} else if (a.begins_with("--menu-page=")) {
+			cli_menu_ = true;   // debug / screenshots: open the menu on page N (0-4)
+			cli_menu_page_ = std::clamp(int(v.to_int()), 0, 4);
+		} else if (a == "--at-vehicle") {
+			at_vehicle_ = true;
 		} else if (a == "--carbine") {
 			give_carbine_ = true;
 		} else if (a == "--scope") {
@@ -156,17 +176,22 @@ void ZamaGame::setup_input() {
 	key("weapon4", KEY_4); key("weapon4", KEY_KP_4);
 	key("weapon5", KEY_5); key("weapon5", KEY_KP_5);
 	key("switch_weapon", KEY_Q); pad("switch_weapon", JOY_BUTTON_Y);
+	// Close combat: knife (F, mouse back button, right stick click) and grenade
+	// (G, mouse forward button, left bumper).
+	key("melee", KEY_F); mouse("melee", MOUSE_BUTTON_XBUTTON1); pad("melee", JOY_BUTTON_RIGHT_STICK);
+	key("grenade", KEY_G); mouse("grenade", MOUSE_BUTTON_XBUTTON2); pad("grenade", JOY_BUTTON_LEFT_SHOULDER);
+	key("menu", KEY_M);
 	key("medkit", KEY_H); pad("medkit", JOY_BUTTON_DPAD_LEFT);
 	key("auto_aim", KEY_T);
 	key("next_target", KEY_TAB); mouse("next_target", MOUSE_BUTTON_MIDDLE);
-	key("view", KEY_V); pad("view", JOY_BUTTON_BACK);
+	key("view", KEY_V); pad("view", JOY_BUTTON_MISC1);
 	key("interact", KEY_ENTER); key("interact", KEY_KP_ENTER); key("interact", KEY_E); pad("interact", JOY_BUTTON_DPAD_RIGHT);
 	// Body.
 	key("sprint", KEY_SHIFT); pad("sprint", JOY_BUTTON_LEFT_STICK);   // also holds breath while scoped
-	pad("hold_breath", JOY_BUTTON_LEFT_SHOULDER);
+	action("hold_breath");   // the left stick click (sprint) holds breath while scoped
 	key("jump", KEY_SPACE); pad("jump", JOY_BUTTON_A);
 	key("crouch", KEY_C); pad("crouch", JOY_BUTTON_B);
-	key("prone", KEY_Z); pad("prone", JOY_BUTTON_RIGHT_STICK);
+	key("prone", KEY_Z); pad("prone", JOY_BUTTON_BACK);
 	pad("pause", JOY_BUTTON_START);
 }
 
@@ -200,7 +225,7 @@ void ZamaGame::apply_auto_step(int step) {
 	vp->set_msaa_3d(msaa >= 4 ? Viewport::MSAA_4X : (msaa >= 2 ? Viewport::MSAA_2X : Viewport::MSAA_DISABLED));
 	if (env_) {
 		env_->set_ssao_enabled(q_->ssao && s < 2);
-		env_->set_glow_enabled(q_->level != QualityLevel::Low && s < 6);
+		env_->set_glow_enabled(q_->glow && s < 6);
 	}
 	if (sun_ && q_->shadows) {
 		bool light = s >= 4;
@@ -241,75 +266,96 @@ void ZamaGame::step_auto_quality(double delta) {
 	// Early in a run, switch down a preset (more trees and grass go) and keep it.
 	// (Also when the processor is the limit: a lighter preset has fewer enemies and trees.)
 	auto_slow_ = slow && (auto_step_ == AUTO_STEPS - 1 || !gpu_bound) && frame_ms_avg_ > 1000.0f / 28.0f ? auto_slow_ + 1.0f : 0.0f;
-	if (auto_slow_ >= 4.0f && level_ != QualityLevel::Low && forced_quality_ < 0 && run_time_ < 60.0f) {
-		Quality::save(QualityLevel(int(level_) - 1));
+	if (auto_slow_ >= 4.0f && q_->tier > 0 && forced_quality_ < 0 && run_time_ < 60.0f) {
+		Quality::save(Quality::lighter(level_));
 		UtilityFunctions::print("Auto quality: too slow on ", q_->name, ", switching to a lighter preset");
 		restart();
 	}
 }
 
 void ZamaGame::setup_environment() {
-	// Sky: a CC0 HDR photo of a partly cloudy sky (Poly Haven), which also lights
-	// the scene (ambient + reflections). Falls back to a procedural sky if missing.
+	const WorldStyle &st = Levels::style();
+	// Sky: Green Valley uses a CC0 HDR photo of a partly cloudy sky (Poly Haven),
+	// which also lights the scene. Every other world has its own procedural sky,
+	// coloured for its land and time of day.
 	Ref<Sky> sky;
 	sky.instantiate();
-	Ref<Texture2D> hdr = ResourceLoader::get_singleton()->load("res://assets/sky/sky.hdr");
-	if (hdr.is_valid()) {
+	Ref<Texture2D> hdr;
+	if (st.hdr_sky) hdr = ResourceLoader::get_singleton()->load("res://assets/sky/sky.hdr");
+	const bool photo = hdr.is_valid();
+	const float sky_turn = 1.5708f;
+	Vector3 to_sun;
+	if (photo) {
 		Ref<PanoramaSkyMaterial> pano;
 		pano.instantiate();
 		pano->set_panorama(hdr);
-		pano->set_energy_multiplier(1.0f);
+		pano->set_energy_multiplier(st.sky_energy);
 		sky->set_material(pano);
+		// The sun's direction in the HDR image (its brightest pixel, measured once
+		// offline). The sky is turned so the sun lights the valley from behind the
+		// player's right shoulder at the start.
+		const Vector3 sun_in_image(0.3767f, 0.7420f, -0.5546f);
+		to_sun = Basis(Vector3(0, 1, 0), sky_turn).inverse().xform(sun_in_image).normalized();
 	} else {
-		UtilityFunctions::push_warning("assets/sky/sky.hdr missing: run tools/fetch_assets.py");
+		if (st.hdr_sky) UtilityFunctions::push_warning("assets/sky/sky.hdr missing: run tools/fetch_assets.py");
 		Ref<ProceduralSkyMaterial> sky_mat;
 		sky_mat.instantiate();
-		sky_mat->set_sky_top_color(Color(0.3f, 0.5f, 0.8f));
-		sky_mat->set_sky_horizon_color(Color(0.72f, 0.8f, 0.88f));
+		sky_mat->set_sky_top_color(st.sky_top);
+		sky_mat->set_sky_horizon_color(st.sky_horizon);
+		sky_mat->set_ground_horizon_color(st.sky_horizon.lerp(st.ground_color, 0.4f));
+		sky_mat->set_ground_bottom_color(st.ground_color);
+		sky_mat->set_sky_curve(0.12f);
+		sky_mat->set_energy_multiplier(st.sky_energy);
+		sky_mat->set_sun_angle_max(st.sun_elevation < 12.0f ? 40.0f : 25.0f);
 		sky->set_material(sky_mat);
+		float el = Math::deg_to_rad(st.sun_elevation), az = Math::deg_to_rad(st.sun_azimuth);
+		// The start view looks along -Z; azimuth turns to the right.
+		to_sun = Vector3(std::sin(az) * std::cos(el), std::sin(el), -std::cos(az) * std::cos(el)).normalized();
 	}
-	sky->set_radiance_size(q_->level == QualityLevel::Low ? Sky::RADIANCE_SIZE_32 : Sky::RADIANCE_SIZE_128);
+	sky->set_radiance_size(q_->tier <= 1 ? Sky::RADIANCE_SIZE_32 : Sky::RADIANCE_SIZE_128);
 	sky->set_process_mode(Sky::PROCESS_MODE_QUALITY);
-
-	// The sun's direction in the HDR image (its brightest pixel, measured once
-	// offline). The sky is turned so the sun lights the valley
-	// from behind the player's right shoulder at the start.
-	const float sky_turn = 1.5708f;
-	const Vector3 sun_in_image(0.3767f, 0.7420f, -0.5546f);
-	Vector3 to_sun = Basis(Vector3(0, 1, 0), sky_turn).inverse().xform(sun_in_image).normalized();
 
 	Ref<Environment> env;
 	env.instantiate();
 	env->set_background(Environment::BG_SKY);
 	env->set_sky(sky);
-	env->set_sky_rotation(Vector3(0, sky_turn, 0));
+	if (photo) env->set_sky_rotation(Vector3(0, sky_turn, 0));
 	env->set_ambient_source(Environment::AMBIENT_SOURCE_SKY);
 	env->set_ambient_light_sky_contribution(1.0f);
+	env->set_ambient_light_energy(st.ambient);
 	env->set_reflection_source(Environment::REFLECTION_SOURCE_SKY);
 	env->set_tonemapper(Environment::TONE_MAPPER_AGX);
-	env->set_tonemap_exposure(1.0f);
+	env->set_tonemap_exposure(st.exposure);
 	env->set_tonemap_white(6.0f);
 	// Exponential fog that takes its colour from the sky (aerial perspective):
-	// distant hills fade into blue haze instead of popping at the far plane.
+	// distant hills fade into haze instead of popping at the far plane.
 	env->set_fog_enabled(true);
 	env->set_fog_mode(Environment::FOG_MODE_EXPONENTIAL);
-	env->set_fog_light_color(Color(0.68f, 0.76f, 0.86f));
-	env->set_fog_density(1.0f / q_->view_distance);
-	env->set_fog_aerial_perspective(0.5f);
-	env->set_fog_sky_affect(0.0f);
+	env->set_fog_light_color(st.fog_color);
+	env->set_fog_density(st.fog / q_->view_distance);
+	env->set_fog_aerial_perspective(photo ? 0.5f : 0.3f);
+	env->set_fog_sky_affect(photo ? 0.0f : 0.25f);
 	env->set_fog_sun_scatter(0.15f);
-	// Glow on bright highlights (sun glints on water, muzzle flash).
-	env->set_glow_enabled(q_->level != QualityLevel::Low);
-	env->set_glow_intensity(0.6f);
+	// Glow on bright highlights (sun glints on water, muzzle flash, lava).
+	env->set_glow_enabled(q_->glow);
+	env->set_glow_intensity(st.lava ? 0.9f : 0.6f);
 	env->set_glow_bloom(0.05f);
 	env->set_glow_hdr_bleed_threshold(1.2f);
-	// Screen-space ambient occlusion (Forward+ only; ignored by the mobile renderer).
+	// Screen-space ambient occlusion and indirect light (Forward+ only; the
+	// compatibility renderer ignores them).
 	env->set_ssao_enabled(q_->ssao);
 	env->set_ssao_radius(1.2f);
 	env->set_ssao_intensity(1.6f);
+	env->set_ssil_enabled(q_->ssil);
+	if (q_->volumetric_fog && st.volumetric > 0.0f) {
+		env->set_volumetric_fog_enabled(true);
+		env->set_volumetric_fog_density(st.volumetric);
+		env->set_volumetric_fog_albedo(st.fog_color);
+		env->set_volumetric_fog_length(160.0f);
+	}
 	env->set_adjustment_enabled(true);
-	env->set_adjustment_saturation(1.08f);
-	env->set_adjustment_contrast(1.04f);
+	env->set_adjustment_saturation(st.saturation);
+	env->set_adjustment_contrast(st.contrast);
 
 	env_ = env.ptr();
 	WorldEnvironment *we = memnew(WorldEnvironment);
@@ -320,10 +366,11 @@ void ZamaGame::setup_environment() {
 	sun_ = memnew(DirectionalLight3D);
 	sun_->set_name("Sun");
 	add_child(sun_);
-	sun_->look_at_from_position(Vector3(), -to_sun, Vector3(0, 0, 1));
-	sun_->set_param(Light3D::PARAM_ENERGY, 1.6f);
-	sun_->set_color(Color(1.0f, 0.95f, 0.86f));
-	sun_->set_sky_mode(DirectionalLight3D::SKY_MODE_LIGHT_ONLY); // the HDR already shows the sun
+	sun_->look_at_from_position(Vector3(), -to_sun, std::abs(to_sun.y) > 0.98f ? Vector3(0, 0, 1) : Vector3(0, 1, 0));
+	sun_->set_param(Light3D::PARAM_ENERGY, st.sun_energy);
+	sun_->set_color(st.sun_color);
+	// The photo already shows the sun; a procedural sky draws its own disc.
+	sun_->set_sky_mode(photo ? DirectionalLight3D::SKY_MODE_LIGHT_ONLY : DirectionalLight3D::SKY_MODE_LIGHT_AND_SKY);
 	sun_->set_shadow(q_->shadows);
 	sun_->set_shadow_mode(q_->shadow_splits >= 4 ? DirectionalLight3D::SHADOW_PARALLEL_4_SPLITS : DirectionalLight3D::SHADOW_PARALLEL_2_SPLITS);
 	sun_->set_blend_splits(q_->shadow_splits >= 4);
@@ -338,14 +385,63 @@ void ZamaGame::_exit_tree() {
 void ZamaGame::_ready() {
 	block_accessibility_shortcuts(true);
 	parse_args();
+	for (const String &a : OS::get_singleton()->get_cmdline_user_args()) {
+		if (a.begins_with("--sound-test=")) {
+			sound().render_test(a.get_slice("=", 1));
+			get_tree()->quit();
+			return;
+		}
+	}
 	setup_input();
+	// No usable graphics card and Forward+ on a software Vulkan driver: switch to
+	// the OpenGL compatibility renderer (much faster on the processor) and restart.
+	if (Quality::switch_to_compat_if_software()) {
+		get_tree()->quit();   // the engine starts the game again with the new renderer
+		return;
+	}
 
 	level_ = forced_quality_ >= 0 ? QualityLevel(forced_quality_) : Quality::load_or_detect(&quality_reason_);
 	if (forced_quality_ >= 0) quality_reason_ = "command line";
 	q_ = &Quality::preset(level_);
-	UtilityFunctions::print("Zama Sniper Native: quality ", q_->name, " (", quality_reason_, "), seed ", int64_t(seed_));
 
-	touch_ui_ = OS::get_singleton()->has_feature("mobile") || DisplayServer::get_singleton()->is_touchscreen_available();
+	// Menu or mission? The command line decides once, at launch; after that the
+	// session (set by the menu, Restart and Quit) does.
+	static bool cli_consumed = false;
+	if (!cli_consumed) {
+		cli_consumed = true;
+		bool play = cli_level_ >= 0 || !shot_path_.is_empty() || bench_seconds_ > 0 || spawn_village_ || spawn_robot_ ||
+				spawn_civilian_ || spawn_tank_ || at_vehicle_ || !vm_cam_.is_empty() || give_carbine_;
+		Session::from_cli = play && !cli_menu_;
+		Session::mode = Session::from_cli ? Session::Mode::Play : Session::Mode::Menu;
+		Session::level = std::max(0, cli_level_);
+		if (cli_menu_page_ >= 0) Session::menu_page = cli_menu_page_;
+	} else {
+		// After a reload only the screenshot / benchmark switches still apply.
+		at_vehicle_ = at_vehicle_ && Session::from_cli;
+	}
+	if (Session::mode == Session::Mode::Menu) {
+		Levels::set_current(Session::has_result ? Session::last_level : Session::level);
+		menu_mode_ = true;
+		build_menu();
+		return;
+	}
+	level_index_ = std::clamp(Session::level, 0, LEVEL_COUNT - 1);
+	Levels::set_current(level_index_);
+	const LevelDef &def = Levels::current();
+	if (!seed_set_) seed_ = def.seed;
+	// The preset's enemy and civilian numbers, scaled for this mission.
+	static QualityPreset scaled;
+	scaled = *q_;
+	int total = std::max(8, int(float(q_->robots) * 1.375f * def.enemies + 0.5f));
+	scaled.soldiers = int(float(total) * def.soldier_share + 0.5f);
+	scaled.robots = std::max(def.objective == Objective::Boss ? 1 : 0, total - scaled.soldiers);
+	scaled.civilians = int(float(q_->civilians) * def.civilians + 0.5f);
+	q_ = &scaled;
+	UtilityFunctions::print("Zama Sniper Native: ", def.name, ", quality ", q_->name, " (", quality_reason_, "), seed ", int64_t(seed_));
+
+	// Phones and tablets start with the touch controls; a touchscreen computer shows
+	// them on the first touch.
+	touch_ui_ = OS::get_singleton()->has_feature("mobile") || OS::get_singleton()->get_cmdline_user_args().has("--touch");
 	touch_.active = touch_ui_;
 
 	setup_rendering();
@@ -357,13 +453,30 @@ void ZamaGame::_ready() {
 	world_ = std::make_unique<World>(seed_, *q_);
 	world_->build(this);
 	fx_.init(this);
+	run_ = RunStats();
 
 	player_ = memnew(Player);
 	player_->set_name("Player");
 	add_child(player_);
 	sound().setup(this);
+	{
+		// How shots ring in this world: reverb, hill echo, delay of the first echo.
+		const float space[LEVEL_COUNT][3] = {
+			{ 0.45f, 0.6f, 0.45f },   // Green Valley: open hills
+			{ 0.4f, 0.85f, 0.38f },   // Dust Ridge: bare canyon walls
+			{ 0.55f, 0.9f, 0.6f },    // Frost Pass: mountains, long echo
+			{ 0.35f, 0.3f, 0.5f },    // Marsh Delta: soft, wet, damped
+			{ 0.6f, 0.45f, 0.5f },    // Autumn Highlands: forest
+			{ 0.4f, 0.7f, 0.42f },    // Ash Wastes: rock
+			{ 0.75f, 0.55f, 0.18f },  // Iron Citadel: walls and streets, quick slaps
+		};
+		const float *sp = space[std::clamp(Levels::current_index(), 0, LEVEL_COUNT - 1)];
+		sound().set_space(sp[0], sp[1], sp[2]);
+	}
 	player_->setup(this, &touch_, q_->view_distance);
 	player_->set_global_position(world_->player_start());
+	apply_loadout();
+	setup_weather();
 	if (spawn_village_) {
 		Vector3 v = world_->village_center();
 		Vector3 from = world_->ground(v.x, v.z + 45.0f) + Vector3(0, 1.0f, 0);
@@ -409,7 +522,10 @@ void ZamaGame::_ready() {
 	ai_.spawn(this, *world_, *q_, seed_);
 	robots_total_ = int(ai_.robots().size());
 	// Tanks patrol as in the browser game: one round the village, the rest across open country.
-	tanks_.spawn(this, *world_, std::max(4, q_->robots / 12) + 1, seed_);
+	if (def.tanks > 0) tanks_.spawn(this, *world_, def.tanks, seed_);
+	mission_.setup(this, *world_, ai_, tanks_, def, seed_);
+	vehicles_.spawn(this, *world_, def, seed_, 0.3f * float(Profile::get().upgrades[UP_VEHICLE]));
+	if (at_vehicle_) vehicles_.enter_first(*this, *player_);
 	if (spawn_tank_ && tanks_.total() > 0) {
 		const Tank &t = tanks_.list()[0];
 		Vector3 away = Vector3(std::sin(t.heading + 1.2f), 0, std::cos(t.heading + 1.2f)) * 45.0f;
@@ -488,12 +604,12 @@ void ZamaGame::_ready() {
 	hud_->set_name("Hud");
 	ui->add_child(hud_);
 	hud_->setup(this);
-	if (touch_ui_) {
-		touch_controls_ = memnew(TouchControls);
-		touch_controls_->set_name("Touch");
-		ui->add_child(touch_controls_);
-		touch_controls_->setup(this);
-	} else if (bench_seconds_ <= 0 && shot_path_.is_empty()) {
+	// Always there: it shows itself on the first touch (see TouchControls).
+	touch_controls_ = memnew(TouchControls);
+	touch_controls_->set_name("Touch");
+	ui->add_child(touch_controls_);
+	touch_controls_->setup(this);
+	if (!touch_ui_ && bench_seconds_ <= 0 && shot_path_.is_empty()) {
 		Input::get_singleton()->set_mouse_mode(Input::MOUSE_MODE_CAPTURED);
 	}
 
@@ -505,17 +621,37 @@ void ZamaGame::_ready() {
 		UtilityFunctions::print("player ", player_->get_global_position());
 		for (Civilian *c : ai_.civilians()) UtilityFunctions::print("civ ", c->home, " ", c->get_global_position(), " d=", flat_dist(c->get_global_position(), player_->get_global_position()));
 	}
-	show_message(vformat("Clear Green Valley: %d robots, %d soldiers and %d tanks. Don't shoot civilians.", robots_total_ - soldiers, soldiers, tanks_.total()), 6.0f);
+	UtilityFunctions::print(vformat("Mission %d %s: %d robots, %d soldiers, %d tanks, %d vehicles", level_index_ + 1, def.name, robots_total_ - soldiers, soldiers, tanks_.total(), int(vehicles_.list().size())));
+	show_message(vformat(U("MISSION %d · %s · %s"), level_index_ + 1, def.name, mission_.short_goal()), 7.0f);
 }
 
 void ZamaGame::_physics_process(double delta) {
-	if (!player_ || paused_) return;
+	if (menu_mode_ || !player_ || paused_) return;
 	player_->step(delta);
+	vehicles_.step(float(delta), *this, *player_);
 	ai_.physics_step(float(delta), *player_, fx_);
 	tanks_.step(float(delta), *player_, ai_, *this);
 	step_pickups(float(delta));
 	step_gifts(float(delta));
 	step_traps();
+	step_projectiles(float(delta));
+	step_combat(float(delta));
+	if (grenade_at_ > 0 && run_time_ >= grenade_at_) {
+		grenade_at_ = 0;
+		Vector3 fwd = -player_->camera()->get_global_transform().basis.get_column(2);
+		throw_grenade(player_->eye_position() + fwd * 0.6f, fwd * 16.0f + Vector3(0, 4.0f, 0));
+	}
+	if (melee_at_ > 0 && run_time_ >= melee_at_) {
+		melee_at_ = 0;
+		Vector3 fwd = -player_->camera()->get_global_transform().basis.get_column(2);
+		fwd.y = 0;
+		melee_attack(player_->get_global_position(), fwd.normalized());
+	}
+	if (win_at_ > 0 && run_time_ >= win_at_) {
+		win_at_ = 0;
+		shot_skip_career_ = false;
+		end_mission(true, "DEBUG WIN");
+	}
 	if (fire_at_ > 0 && run_time_ >= fire_at_) {
 		fire_at_ = 0;
 		// Debug shot: aim at the nearest enemy's chest first.
@@ -527,22 +663,26 @@ void ZamaGame::_physics_process(double delta) {
 		player_->debug_fire();
 	}
 
-	if (!ended_) {
-		if (player_->is_dead()) {
-			ended_ = true;
-			if (player_->fell_in_trap())
-				show_message(touch_ui_ ? "You fell into a spike trap! Tap to play this level again." : "You fell into a spike trap! Press R to play this level again.", 1e9f);
-			else
-				show_message(touch_ui_ ? "You were destroyed. Tap to try again." : "You were destroyed. Press R to try again.", 1e9f);
-		} else if (ai_.stats().robots_alive == 0 && tanks_.alive() == 0) {
-			ended_ = true;
-			show_message("Green Valley is clear!", 1e9f);
-		}
+	if (!ended_ && player_->is_dead()) {
+		String again = touch_ui_ ? String("Tap to try again.") : String("Press R to try again or M for the menu.");
+		end_mission(false, (player_->fell_in_trap() ? String("You fell into a spike trap! ") : String("Mission failed. ")) + again);
 	}
 }
 
 void ZamaGame::_process(double delta) {
+	if (!q_) return;   // quitting to restart on the compatibility renderer
 	run_time_ += float(delta);
+	if (menu_mode_) {
+		// Screenshots of the menu (--menu --shot=...).
+		if (!shot_path_.is_empty() && run_time_ > shot_delay_) {
+			Ref<Image> img = get_viewport()->get_texture()->get_image();
+			if (img.is_valid()) img->save_png(shot_path_);
+			UtilityFunctions::print("Screenshot saved to ", shot_path_);
+			shot_path_ = "";
+			get_tree()->quit();
+		}
+		return;
+	}
 	fx_.update(delta);
 	if (player_ && player_->camera()) sound().set_listener(player_->camera()->get_global_transform());
 	sound().update(run_time_);
@@ -567,7 +707,7 @@ void ZamaGame::_process(double delta) {
 	}
 	if (!hint_shown_ && run_time_ > 6.5f && message_.is_empty()) {
 		hint_shown_ = true;
-		show_message(U("Beware of spike traps · gifts are hidden in the houses"), 5.0f);
+		show_message(U("F knife · G grenade · E get in a vehicle · gifts are hidden in the houses"), 5.0f);
 	}
 	step_auto_quality(delta);
 	update_perf(delta);
@@ -585,7 +725,7 @@ void ZamaGame::_process(double delta) {
 		if (run_time_ > 3.0f) frame_ms_.push_back(float(delta * 1000.0));
 		if (run_time_ > 3.0f + bench_seconds_) finish_bench();
 	}
-	if (!shot_path_.is_empty() && run_time_ > shot_delay_) {
+	if (!shot_path_.is_empty() && run_time_ > shot_delay_ && win_at_ <= 0 && !(ended_ && won_ && end_timer_ > 0)) {
 		Ref<ViewportTexture> tex = get_viewport()->get_texture();
 		if (tex.is_valid()) {
 			Ref<Image> img = tex->get_image();
@@ -664,14 +804,23 @@ void ZamaGame::set_paused(bool paused) {
 	sound().set_muted(paused);
 	if (paused) {
 		Input::get_singleton()->set_mouse_mode(Input::MOUSE_MODE_VISIBLE);
-		show_message(touch_ui_ ? U("PAUSED · tap to resume") : U("PAUSED · click, Esc or Start to resume"), 1e9f);
+		show_message(touch_ui_ ? U("PAUSED · tap to resume") : U("PAUSED · click, Esc or Start to resume · M for the menu"), 1e9f);
 	} else {
 		show_message("", 0.0f);
 	}
 }
 
 void ZamaGame::_unhandled_input(const Ref<InputEvent> &event) {
+	if (menu_mode_ || !q_) return;
 	const bool dead = player_ && player_->is_dead();
+	if ((paused_ || dead || ended_) && event->is_action_pressed("menu")) {
+		quit_to_menu();
+		return;
+	}
+	if (ended_ && won_ && end_timer_ > 0 && (event->is_action_pressed("interact") || event->is_action_pressed("jump"))) {
+		end_timer_ = 0.01f;   // skip to the results
+		return;
+	}
 	if (event->is_action_pressed("pause")) {
 		if (dead) restart();
 		else set_paused(!paused_);
@@ -701,6 +850,16 @@ void ZamaGame::_unhandled_input(const Ref<InputEvent> &event) {
 	if (paused_ && mb.is_valid() && mb->is_pressed()) set_paused(false);
 }
 
+// Android's back button (and gesture): pause in a mission, step back in the menu.
+void ZamaGame::_notification(int what) {
+	if (what != NOTIFICATION_WM_GO_BACK_REQUEST) return;
+	if (menu_mode_) {
+		if (menu_) menu_->back();
+	} else if (q_ && !(player_ && player_->is_dead())) {
+		set_paused(!paused_);
+	}
+}
+
 void ZamaGame::restart() {
 	get_tree()->reload_current_scene();
 }
@@ -716,17 +875,29 @@ void ZamaGame::show_message(const String &text, float seconds) {
 }
 
 void ZamaGame::player_fired(const Vector3 &pos, const Vector3 &eye, const Vector3 &dir) {
+	if (!ended_) run_.shots++;
 	ai_.on_player_fired(pos, eye, dir);
 	tanks_.hear(pos);
 }
 
 void ZamaGame::player_hit(Object *collider, const Vector3 &pos, float distance, float body_damage, float head_damage) {
+	const KillCause cause = hit_cause_set_ ? hit_cause_ : (player_->weapon() == Weapon::Rifle ? KILL_RIFLE : KILL_GUN);
+	if (mission_.hit(collider, pos, body_damage)) {
+		// An enemy installation (fuel depot): it takes the round.
+		fx_.spark(pos, false);
+		sound().impact(1, true);
+		run_.hits++;
+		hit_marker_ = 0.2f;
+		hit_marker_kill_ = false;
+		return;
+	}
 	if (Robot *r = Object::cast_to<Robot>(collider)) {
+		run_.hits++;
 		float height = pos.y - r->get_global_position().y;
 		bool head = r->is_head_height(height);
 		fx_.spark(pos, false);
 		bool killed = r->take_hit(height, head ? head_damage : body_damage);
-		sound().impact(head ? 2 : 1);
+		sound().impact(head ? 2 : 1, !r->is_soldier());
 		if (killed) {
 			if (r->is_soldier()) sound().soldier_down(r->chest());
 			else sound().robot_down(r->chest());
@@ -740,28 +911,29 @@ void ZamaGame::player_hit(Object *collider, const Vector3 &pos, float distance, 
 			int left = ai_.stats().robots_alive - 1;
 			const char *what = r->is_soldier() ? "SOLDIER DOWN" : "ROBOT DOWN";
 			show_message(head ? vformat(U("HEADSHOT · %d m · %d enemies left"), int(distance), left) : vformat(U("%s · %d m · %d left"), what, int(distance), left), 2.5f);
+			on_kill(r, cause, head, distance);
+		} else {
+			hit_marker_ = 0.2f;
+			hit_marker_kill_ = false;
 		}
 	} else if (Tank *t = tanks_.find(collider)) {
 		// Rifle and DMR rounds take a quarter of a tank's armour, carbine rounds much
 		// less, SMG rounds and shotgun pellets hardly any.
 		fx_.spark(pos, false);
+		run_.hits++;
 		float armour = body_damage >= 60.0f ? 100.0f : (body_damage >= 30.0f ? 25.0f : 5.0f);
-		sound().impact(1);
+		sound().armour_hit(pos);
 		if (tanks_.damage(*t, armour, player_->get_global_position())) {
 			show_message(vformat(U("TANK DESTROYED · %d m · %d tanks left"), int(distance), tanks_.alive()), 2.5f);
+			on_tank_kill(cause, distance);
 		} else {
 			show_message(vformat("Tank hit: %d%% armour left", int(std::max(0.0f, t->health) / 4.0f)), 1.5f);
 		}
 	} else if (Civilian *c = Object::cast_to<Civilian>(collider)) {
 		fx_.spark(pos, true);
 		sound().impact(1);
-		if (c->is_dog()) sound().bark(pos);
-		else sound().scream(pos);
 		c->kill();
-		civilians_hit_++;
-		// Killing an innocent costs half the sniper's power: health and armour.
-		player_->lose_power(0.5f);
-		show_message(c->is_dog() ? U("You shot a family's dog! You lost half your power") : (c->is_child() ? U("You shot a child! You lost half your power") : U("You shot a civilian! You lost half your power")), 3.5f);
+		on_civilian_hit(c, c->is_dog() ? U("You shot a family's dog!") : (c->is_child() ? U("You shot a child!") : U("You shot a civilian!")));
 	} else {
 		fx_.spark(pos, false);
 		sound().impact(0);
@@ -929,6 +1101,43 @@ void ZamaGame::step_gifts(float delta) {
 		g.node->queue_free();
 		g.node = nullptr;
 	}
+}
+
+} // namespace zama
+
+namespace zama {
+
+void ZamaGame::build_menu() {
+	Input::get_singleton()->set_mouse_mode(Input::MOUSE_MODE_VISIBLE);
+	CanvasLayer *ui = memnew(CanvasLayer);
+	ui->set_name("UI");
+	add_child(ui);
+	menu_ = memnew(Menu);
+	menu_->set_name("Menu");
+	ui->add_child(menu_);
+	int page = Session::menu_page;
+	Session::menu_page = 0;
+	if (page == Menu::RESULTS && !Session::has_result) page = Menu::MAIN;
+	menu_->setup(this, page);
+}
+
+void ZamaGame::start_level(int index) {
+	Session::mode = Session::Mode::Play;
+	Session::level = std::clamp(index, 0, LEVEL_COUNT - 1);
+	Session::from_cli = false;
+	get_tree()->reload_current_scene();
+}
+
+void ZamaGame::quit_to_menu() {
+	if (!ended_ && player_ && shot_path_.is_empty() && bench_seconds_ <= 0) {
+		// Leaving early counts as a failed attempt (kills still count for daily orders).
+		end_mission(false, "");
+	}
+	Session::mode = Session::Mode::Menu;
+	Session::menu_page = Session::has_result && Session::last_level == level_index_ ? Menu::RESULTS : Menu::MAIN;
+	paused_ = false;
+	sound().set_muted(false);
+	get_tree()->reload_current_scene();
 }
 
 } // namespace zama

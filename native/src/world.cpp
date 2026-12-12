@@ -141,11 +141,11 @@ Vector3 tree_cell_origin(int c) {
 
 } // namespace
 
-World::World(uint64_t seed, const QualityPreset &q) : seed_(seed), q_(q) {
+World::World(uint64_t seed, const QualityPreset &q) : seed_(seed), q_(q), style_(Levels::style()) {
 	noise_.instantiate();
 	noise_->set_noise_type(FastNoiseLite::TYPE_SIMPLEX_SMOOTH);
 	noise_->set_seed(int32_t(seed & 0x7fffffff));
-	noise_->set_frequency(0.0042f);
+	noise_->set_frequency(style_.hill_freq);
 	noise_->set_fractal_octaves(4);
 
 	detail_.instantiate();
@@ -162,26 +162,65 @@ World::World(uint64_t seed, const QualityPreset &q) : seed_(seed), q_(q) {
 
 	Rng rng(seed);
 	float a = rng.range(0.0f, 6.2831853f);
-	village_ = Vector3(std::cos(a) * 70.0f, 0, std::sin(a) * 70.0f - 20.0f);
-	lake_ = Vector3(-std::cos(a) * 110.0f, 0, -std::sin(a) * 95.0f);
+	lava_ = style_.lava;
+	if (style_.town) {
+		// A city fills the middle of the map: a wide flat district.
+		village_ = Vector3(std::cos(a) * 30.0f, 0, std::sin(a) * 30.0f - 40.0f);
+		plateau_inner_ = 92.0f;
+		plateau_outer_ = 125.0f;
+	} else {
+		village_ = Vector3(std::cos(a) * 70.0f, 0, std::sin(a) * 70.0f - 20.0f);
+	}
+	const Vector3 start(0, 0, HALF - 85.0f);
+	if (style_.lake_radius > 0.0f) {
+		// Across the valley from the village, turned aside if it would swallow the start.
+		const float r = style_.lake_radius;
+		const float offs[] = { 0.0f, 0.5f, -0.5f, 1.0f, -1.0f, 1.5f, -1.5f };
+		for (float off : offs) {
+			float la = a + 3.14159265f + off;
+			Vector3 c(std::cos(la) * 110.0f, 0, std::sin(la) * 95.0f);
+			if (style_.town) c = Vector3(std::cos(la) * 175.0f, 0, std::sin(la) * 170.0f);
+			c.x = std::clamp(c.x, -HALF + r * 1.6f + 20.0f, HALF - r * 1.6f - 20.0f);
+			c.z = std::clamp(c.z, -HALF + r * 1.6f + 20.0f, HALF - r * 1.6f - 20.0f);
+			if (flat_dist(c, start) > r * 1.6f + 30.0f && flat_dist(c, village_) > r * 1.6f + plateau_outer_ * 0.75f) {
+				lakes_.push_back({ c, r });
+				break;
+			}
+		}
+	}
+	// Ponds (marsh): spread out, away from the start, the village and each other.
+	for (int tries = 0; tries < 400 && int(lakes_.size()) < 1 + style_.extra_lakes; tries++) {
+		Vector3 c(rng.range(-HALF + 70.0f, HALF - 70.0f), 0, rng.range(-HALF + 70.0f, HALF - 70.0f));
+		float r = rng.range(14.0f, 26.0f);
+		bool ok = flat_dist(c, start) > r * 1.7f + 30.0f && flat_dist(c, village_) > r * 1.7f + plateau_outer_;
+		for (const Lake &l : lakes_) ok = ok && flat_dist(c, l.center) > (l.radius + r) * 1.7f + 8.0f;
+		if (ok) lakes_.push_back({ c, r });
+	}
 	village_.y = raw_height(village_.x, village_.z);
+	if (village_.y < WATER_LEVEL + 1.5f) village_.y = WATER_LEVEL + 1.5f;
 
 	// Radius around the viewer where trees use the detailed mesh (with shadows).
-	near_dist_ = q_.level == QualityLevel::High ? 70.0f : (q_.level == QualityLevel::Medium ? 50.0f : 32.0f);
+	near_dist_ = q_.near_trees;
 }
 
 float World::raw_height(float x, float z) const {
-	float h = noise_->get_noise_2d(x, z) * 16.0f + detail_->get_noise_2d(x, z) * 0.8f + 2.0f;
+	float n = noise_->get_noise_2d(x, z);
+	// Ridges: fold the noise so crests are sharp (canyons and mountain spines).
+	float ridged = (1.0f - std::abs(n) * 2.0f) * 0.9f;
+	n = n * (1.0f - style_.ridge) + ridged * style_.ridge;
+	float h = n * style_.hill_height + detail_->get_noise_2d(x, z) * style_.detail_height + 2.0f;
 
 	// Hills around the border keep the player inside the map naturally.
 	float edge = std::max(std::abs(x), std::abs(z));
 	h += smoothstep(HALF - 70.0f, HALF - 4.0f, edge) * 28.0f;
 
-	// Lake: a smooth bowl that dips below the water line.
-	float dl = Vector2(x - lake_.x, z - lake_.z).length();
-	if (dl < lake_radius_ * 1.6f) {
-		float t = 1.0f - smoothstep(0.0f, lake_radius_ * 1.6f, dl);
-		h = h * (1.0f - t) + (WATER_LEVEL - 4.0f) * t;
+	// Lakes: smooth bowls that dip below the water line.
+	for (const Lake &l : lakes_) {
+		float dl = Vector2(x - l.center.x, z - l.center.z).length();
+		if (dl < l.radius * 1.6f) {
+			float t = 1.0f - smoothstep(0.0f, l.radius * 1.6f, dl);
+			h = h * (1.0f - t) + (WATER_LEVEL - 4.0f) * t;
+		}
 	}
 	return h;
 }
@@ -190,8 +229,8 @@ float World::height_at(float x, float z) const {
 	float h = raw_height(x, z);
 	// Village plateau, blended into the surrounding terrain.
 	float dv = Vector2(x - village_.x, z - village_.z).length();
-	if (dv < 70.0f) {
-		float t = 1.0f - smoothstep(42.0f, 70.0f, dv);
+	if (dv < plateau_outer_) {
+		float t = 1.0f - smoothstep(plateau_inner_, plateau_outer_, dv);
 		h = h * (1.0f - t) + village_.y * t;
 	}
 	return h;
@@ -210,13 +249,21 @@ Color World::ground_weights(float x, float z) const {
 	float patch = detail_->get_noise_2d(x * 0.3f, z * 0.3f);
 
 	float rock = smoothstep(0.12f, 0.30f, slope) + smoothstep(20.0f, 32.0f, h) * 0.6f;
-	float shore = 1.0f - smoothstep(lake_radius_ * 1.15f, lake_radius_ * 1.7f, Vector2(x - lake_.x, z - lake_.z).length());
+	float shore = 0.0f;
+	for (const Lake &l : lakes_)
+		shore = std::max(shore, 1.0f - smoothstep(l.radius * 1.15f, l.radius * 1.7f, Vector2(x - l.center.x, z - l.center.z).length()));
 	float sand = shore * (1.0f - smoothstep(WATER_LEVEL + 0.5f, WATER_LEVEL + 2.4f, h));
-	float plaza = 1.0f - smoothstep(13.0f, 21.0f, Vector2(x - village_.x, z - village_.z).length());
+	float plaza_r = style_.town ? 80.0f : 13.0f;
+	float plaza = 1.0f - smoothstep(plaza_r, plaza_r + 8.0f, Vector2(x - village_.x, z - village_.z).length());
 	// Dirt under dense forest (leaf litter), on the plaza and in scattered patches.
 	float dirt = smoothstep(0.62f, 0.85f, forest) * 0.75f + plaza + smoothstep(0.45f, 0.7f, patch) * 0.5f;
+	// The world's own ground: desert sand, bare rock, mud.
+	float cover = patch * 0.5f + 0.5f;
+	rock += style_.rock_cover * smoothstep(0.15f, 0.55f, cover + style_.rock_cover * 0.5f);
+	sand += style_.sand_cover * smoothstep(0.1f, 0.4f, cover + style_.sand_cover * 0.5f) * (1.0f - plaza);
+	dirt += style_.dirt_cover * smoothstep(0.35f, 0.65f, forest);
 	rock = std::clamp(rock, 0.0f, 1.0f);
-	sand = std::clamp(sand, 0.0f, 1.0f);
+	sand = std::clamp(sand, 0.0f, 1.0f) * (1.0f - rock * 0.7f);
 	dirt = std::clamp(dirt, 0.0f, 1.0f) * (1.0f - rock) * (1.0f - sand);
 	float grass = std::max(0.0f, 1.0f - rock - sand - dirt);
 	return Color(grass, rock, dirt, sand);
@@ -366,13 +413,15 @@ void World::build_terrain(Node3D *parent) {
 }
 
 void World::build_water(Node3D *parent) {
-	Ref<PlaneMesh> plane;
-	plane.instantiate();
-	float size = lake_radius_ * 3.4f;
-	plane->set_size(Vector2(size, size));
-	MeshInstance3D *mi = mesh_node(parent, "Lake", plane, Materials::water());
-	mi->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
-	mi->set_position(Vector3(lake_.x, WATER_LEVEL, lake_.z));
+	for (size_t i = 0; i < lakes_.size(); i++) {
+		Ref<PlaneMesh> plane;
+		plane.instantiate();
+		float size = lakes_[i].radius * 3.4f;
+		plane->set_size(Vector2(size, size));
+		MeshInstance3D *mi = mesh_node(parent, vformat("Lake_%d", int(i)), plane, Materials::water(lava_));
+		mi->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+		mi->set_position(Vector3(lakes_[i].center.x, WATER_LEVEL, lakes_[i].center.z));
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -382,20 +431,39 @@ void World::build_water(Node3D *parent) {
 // ---------------------------------------------------------------------------
 void World::build_village(Node3D *parent) {
 	Rng rng(seed_ ^ 0xA11CEull);
-	int count = 10;
-	for (int i = 0; i < count; i++) {
-		float a = (6.2831853f / count) * i + rng.range(-0.12f, 0.12f);
-		float r = rng.range(24.0f, 33.0f);
+	auto add_house = [&](const Vector3 &center, float yaw) {
 		House h;
-		h.center = Vector3(village_.x + std::cos(a) * r, village_.y, village_.z + std::sin(a) * r);
-		// Door faces the plaza.
-		Vector3 to_center = (village_ - h.center);
-		h.yaw = std::atan2(to_center.x, to_center.z);
+		h.center = center;
+		h.yaw = yaw;
 		Basis b(Vector3(0, 1, 0), h.yaw);
 		h.door = h.center + b.xform(Vector3(0, 0, 4.4f));
 		h.inside = h.center + b.xform(Vector3(0, 0, -1.0f));
 		houses_.push_back(h);
 		add_cover(h.center, 4.2f);
+	};
+	if (style_.town) {
+		// City blocks: houses in pairs facing each other across streets 14 m apart,
+		// on a 6 x 6 grid with an open square in the middle.
+		const float STEP_X = 15.0f, STEP_Z = 22.0f;
+		for (int gz = -3; gz < 3 && int(houses_.size()) < style_.houses; gz++) {
+			for (int gx = -3; gx <= 3 && int(houses_.size()) < style_.houses; gx++) {
+				if (std::abs(gx) <= 1 && (gz == -1 || gz == 0)) continue;   // the square
+				Vector3 c(village_.x + gx * STEP_X, village_.y, village_.z + (gz + 0.5f) * STEP_Z);
+				// Doors face the street between this row and the next.
+				float yaw = (gz % 2 == 0) ? 0.0f : 3.14159265f;
+				add_house(c, yaw + rng.range(-0.04f, 0.04f));
+			}
+		}
+	} else {
+		int count = std::max(4, style_.houses);
+		for (int i = 0; i < count; i++) {
+			float a = (6.2831853f / count) * i + rng.range(-0.12f, 0.12f);
+			float r = rng.range(24.0f, 33.0f) * std::sqrt(count / 10.0f);
+			Vector3 c(village_.x + std::cos(a) * r, village_.y, village_.z + std::sin(a) * r);
+			// Door faces the plaza.
+			Vector3 to_center = (village_ - c);
+			add_house(c, std::atan2(to_center.x, to_center.z));
+		}
 	}
 
 	Node3D *root = memnew(Node3D);
@@ -483,11 +551,12 @@ void World::build_village(Node3D *parent) {
 		st->generate_tangents();
 		mesh_node(root, name, st->commit(), mat);
 	};
-	emit(walls, "HouseWalls", Materials::pbr("wall_plaster", 1.0f, Color(1.0f, 0.96f, 0.9f), 0.9f));
-	emit(roofs, "HouseRoofs", Materials::pbr("roof_tiles", 1.0f, Color(1, 1, 1), 0.8f));
+	emit(walls, "HouseWalls", Materials::pbr("wall_plaster", 1.0f, style_.wall_tint, 0.9f));
+	emit(roofs, "HouseRoofs", Materials::pbr("roof_tiles", 1.0f, style_.roof_tint, 0.8f));
 	emit(wood, "HouseWood", Materials::pbr("wood_planks", 1.0f, Color(0.75f, 0.62f, 0.5f), 0.8f));
 	emit(stone, "HouseStone", Materials::pbr("ground_rock", 1.0f, Color(0.85f, 0.85f, 0.85f), 0.9f));
-	emit(glass, "HouseGlass", Materials::metal(Color(0.08f, 0.1f, 0.12f)));
+	// At night the windows are lit from inside.
+	emit(glass, "HouseGlass", style_.lit_windows ? Ref<Material>(Materials::glow(Color(1.0f, 0.72f, 0.38f), 2.2f)) : Ref<Material>(Materials::metal(Color(0.08f, 0.1f, 0.12f))));
 }
 
 // ---------------------------------------------------------------------------
@@ -500,8 +569,8 @@ void World::build_trees_and_rocks(Node3D *parent) {
 	root->set_name("Vegetation");
 	parent->add_child(root);
 
-	for (int i = 0; i < FIR_VARIANTS; i++) variants_.push_back(make_fir(seed_ * 31 + i + 1));
-	for (int i = 0; i < BROAD_VARIANTS; i++) variants_.push_back(make_broadleaf(seed_ * 57 + i + 1));
+	for (int i = 0; i < FIR_VARIANTS; i++) variants_.push_back(make_fir(seed_ * 31 + i + 1, style_));
+	for (int i = 0; i < BROAD_VARIANTS; i++) variants_.push_back(make_broadleaf(seed_ * 57 + i + 1, style_));
 	const int V = int(variants_.size());
 
 	Ref<SphereMesh> rock;
@@ -510,7 +579,7 @@ void World::build_trees_and_rocks(Node3D *parent) {
 	rock->set_height(1.2f);
 	rock->set_radial_segments(10);
 	rock->set_rings(6);
-	rock->set_material(Materials::pbr("ground_rock", 0.5f, Color(0.9f, 0.9f, 0.88f), 0.9f, 0.0f, true));
+	rock->set_material(Materials::pbr("ground_rock", 0.5f, Color(0.9f, 0.9f, 0.88f) * style_.rock_tint, 0.9f, 0.0f, true));
 
 	Ref<CylinderShape3D> trunk_shape;
 	trunk_shape.instantiate();
@@ -528,21 +597,21 @@ void World::build_trees_and_rocks(Node3D *parent) {
 			float pz = z + rng.range(0.5f, CELL - 0.5f);
 			if (!in_bounds(px, pz, 6.0f) || is_water(px, pz)) continue;
 			Vector3 p = ground(px, pz);
-			if (flat_dist(p, village_) < 50.0f) continue;
+			if (flat_dist(p, village_) < plateau_inner_ + 8.0f) continue;
 			if (flat_dist(p, start) < 10.0f) continue;
 			float slope = 1.0f - normal_at(px, pz).y;
 			float f = forest_->get_noise_2d(px, pz) * 0.5f + 0.5f;
 			int cell = std::clamp(int((pz + HALF) / TREE_CELL), 0, TREE_CELLS - 1) * TREE_CELLS +
 					std::clamp(int((px + HALF) / TREE_CELL), 0, TREE_CELLS - 1);
-			bool tree = slope < 0.35f && rng.chance(std::clamp((f - 0.33f) * 1.7f, 0.025f, 0.92f) * q_.tree_density);
+			bool tree = slope < 0.35f && rng.chance(std::clamp((f - 0.33f) * 1.7f, 0.025f, 0.92f) * q_.tree_density * style_.tree_density);
 			if (tree) {
-				// Firs on higher ground, broadleaf trees down in the valley.
-				bool fir = rng.chance(std::clamp(0.35f + p.y / 30.0f, 0.15f, 0.9f));
+				// Firs on higher ground, broadleaf trees down in the valley (or the world's own mix).
+				bool fir = rng.chance(style_.fir_share >= 0.0f ? style_.fir_share : std::clamp(0.35f + p.y / 30.0f, 0.15f, 0.9f));
 				int variant = fir ? rng.range_i(0, FIR_VARIANTS - 1) : FIR_VARIANTS + rng.range_i(0, BROAD_VARIANTS - 1);
 				float s = rng.range(0.8f, 1.25f);
 				Basis b = Basis(Vector3(0, 1, 0), rng.range(0.0f, 6.28f)).scaled(Vector3(s, s, s));
 				trees_.push_back({ Transform3D(b, p - Vector3(0, 0.1f, 0)), variant, cell });
-			} else if (rng.chance(0.05f + 0.2f * slope)) {
+			} else if (rng.chance(std::min(0.9f, (0.05f + 0.2f * slope) * style_.rocks))) {
 				float s = rng.range(0.4f, 1.8f);
 				Vector3 axis = Vector3(rng.range(-1, 1), 1, rng.range(-1, 1)).normalized();
 				Basis b = Basis(axis, rng.range(0.0f, 6.28f)).scaled(Vector3(s * 1.4f, s, s * 1.1f));
@@ -640,7 +709,7 @@ void World::rebuild_trees(const Vector3 &viewer) {
 // up to the quality's grass distance (the shader shrinks it away before that).
 // ---------------------------------------------------------------------------
 void World::build_grass(Node3D *parent) {
-	if (q_.grass_distance <= 0.0f || q_.grass_density <= 0.0f) return;
+	if (q_.grass_distance <= 0.0f || q_.grass_density <= 0.0f || style_.grass <= 0.0f) return;
 	Node3D *root = memnew(Node3D);
 	root->set_name("Grass");
 	parent->add_child(root);
@@ -648,7 +717,7 @@ void World::build_grass(Node3D *parent) {
 	clump->surface_set_material(0, Materials::grass(q_.grass_distance * 0.6f, q_.grass_distance));
 	Rng rng(seed_ ^ 0x6A55ull);
 
-	const int per_cell = int(GRASS_CELL * GRASS_CELL * q_.grass_density);
+	const int per_cell = int(GRASS_CELL * GRASS_CELL * q_.grass_density * style_.grass);
 	for (int cz = 0; cz < GRASS_CELLS; cz++) {
 		for (int cx = 0; cx < GRASS_CELLS; cx++) {
 			float ox = -HALF + cx * GRASS_CELL, oz = -HALF + cz * GRASS_CELL;
@@ -723,7 +792,8 @@ void World::build_traps(Node3D *parent) {
 		if (clear_spot(p, 8.0f)) traps_.push_back({ p, h.yaw + rng.range(-0.3f, 0.3f) });
 	}
 	// Out in the valley.
-	for (int tries = 0; tries < 600 && traps_.size() < 44; tries++) {
+	const size_t max_traps = size_t(std::max(4, Levels::current().traps));
+	for (int tries = 0; tries < 600 && traps_.size() < max_traps; tries++) {
 		Vector3 p = ground(rng.range(-HALF, HALF), rng.range(-HALF, HALF));
 		if (clear_spot(p, 16.0f)) traps_.push_back({ p, rng.range(0.0f, 3.14159f) });
 	}

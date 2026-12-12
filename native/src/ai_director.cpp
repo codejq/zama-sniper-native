@@ -102,7 +102,7 @@ void AiDirector::spawn(Node3D *parent, const World &world, const QualityPreset &
 		squad++;
 	}
 	// Human soldiers in squads of two or three, walking the same beat.
-	int soldiers = std::max(6, q.robots * 3 / 8);
+	int soldiers = q.soldiers >= 0 ? q.soldiers : std::max(6, q.robots * 3 / 8);
 	for (int placed = 0; placed < soldiers; squad++) {
 		Vector3 center = squad_center();
 		squad_guard = rng.chance(0.67f);
