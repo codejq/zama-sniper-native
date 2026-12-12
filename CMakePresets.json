@@ -69,6 +69,7 @@
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
         "GODOTCPP_TARGET": "template_debug",
         "CMAKE_SYSTEM_NAME": "iOS",
+        "CMAKE_SYSTEM_PROCESSOR": "arm64",
         "CMAKE_OSX_ARCHITECTURES": "arm64",
         "CMAKE_OSX_DEPLOYMENT_TARGET": "14.0"
       },

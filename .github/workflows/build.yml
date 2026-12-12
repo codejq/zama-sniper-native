@@ -167,6 +167,7 @@ jobs:
           mkdir -p game/export/android
           $GODOT --headless --path game --export-debug "Android" export/android/ZamaSniper-debug.apk
           test -s game/export/android/ZamaSniper-debug.apk
+          unzip -l game/export/android/ZamaSniper-debug.apk | grep 'lib/arm64-v8a/libzama'
       - name: Export Android (release APK)
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -186,6 +187,7 @@ jobs:
           fi
           $GODOT --headless --path game --export-release "Android" "$out"
           test -s "game/$out"
+          unzip -l "game/$out" | grep 'lib/arm64-v8a/libzama'
           rm -f "$RUNNER_TEMP/release.keystore"
       - uses: actions/upload-artifact@v4
         with:
@@ -210,6 +212,15 @@ jobs:
         with:
           name: godot-templates
           path: ${{ runner.temp }}/templates
+      - name: Pick the newest Xcode
+        # Godot 4.7's iOS template links against the iOS 26 SDK, so Xcode 26 or newer is needed.
+        run: |
+          ls -d /Applications/Xcode*.app
+          xcode=$(ls -d /Applications/Xcode_*.app | sort -V | tail -n 1)
+          sudo xcode-select -s "$xcode/Contents/Developer"
+          xcodebuild -version
+          major=$(xcodebuild -version | head -n 1 | sed -E 's/Xcode ([0-9]+).*/\1/')
+          if [ "$major" -lt 26 ]; then echo "::error::Need Xcode 26 or newer, found $xcode"; exit 1; fi
       - name: Install Ninja
         run: brew install ninja || true
       - name: Native library (iOS arm64)
