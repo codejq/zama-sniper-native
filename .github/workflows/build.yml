@@ -1,6 +1,8 @@
 # Builds the native C++ library for every platform, then exports playable builds
-# with Godot. Everything builds unsigned unless the signing secrets listed in the
-# README ("Building in GitHub Actions") are set on the repository.
+# with Godot (Windows, Linux, macOS, Android, iOS). Everything builds unsigned
+# unless the signing secrets listed in the README ("Building in GitHub Actions")
+# are set on the repository. Pushing a v* tag that matches the VERSION file also
+# makes a GitHub release with the files for every platform.
 name: Build
 
 on:
@@ -88,7 +90,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: templates
-          key: godot-templates-${{ env.GODOT_TAG }}-v1
+          key: godot-templates-${{ env.GODOT_TAG }}-v2
       - name: Download and trim templates
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
@@ -98,6 +100,7 @@ jobs:
             templates/version.txt \
             templates/linux_release.x86_64 \
             templates/windows_release_x86_64.exe \
+            templates/macos.zip \
             templates/android_debug.apk \
             templates/android_release.apk \
             templates/ios.zip
@@ -234,7 +237,16 @@ jobs:
             | awk '$1=="LOAD"{print "LOAD align", $NF; if ($NF != "0x4000" && $NF != "0x10000") bad=1} END{exit bad}'
       - name: Version
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then name="${GITHUB_REF_NAME#v}"; else name="$(cat VERSION)"; fi
+          file_version="$(tr -d '[:space:]' < VERSION)"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            name="${GITHUB_REF_NAME#v}"
+            if [ "$name" != "$file_version" ]; then
+              echo "::error::Tag $GITHUB_REF_NAME does not match the VERSION file ($file_version). Push v$file_version, or change VERSION first."
+              exit 1
+            fi
+          else
+            name="$file_version"
+          fi
           echo "VERSION_NAME=$name" >> "$GITHUB_ENV"
           echo "VERSION_CODE=${{ github.run_number }}" >> "$GITHUB_ENV"
           echo "version $name (${{ github.run_number }})"
@@ -341,8 +353,10 @@ jobs:
           ls -d /Applications/Xcode*.app
           xcode=$(ls -d /Applications/Xcode_*.app | sort -V | tail -n 1)
           sudo xcode-select -s "$xcode/Contents/Developer"
-          xcodebuild -version
-          major=$(xcodebuild -version | head -n 1 | sed -E 's/Xcode ([0-9]+).*/\1/')
+          # Read the whole output first: piping xcodebuild into head makes it abort (exit 134).
+          version_text="$(xcodebuild -version)"
+          echo "$version_text"
+          major=$(echo "$version_text" | sed -nE '1s/^Xcode ([0-9]+).*/\1/p')
           if [ "$major" -lt 26 ]; then echo "::error::Need Xcode 26 or newer, found $xcode"; exit 1; fi
       - name: Install Ninja
         run: brew install ninja || true
@@ -378,7 +392,7 @@ jobs:
           xcodebuild -project ZamaSniper.xcodeproj -scheme ZamaSniper -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build | tail -n 40
-          app=$(find build/Build/Products -name '*.app' -maxdepth 3 | head -n 1)
+          app=$(find build/Build/Products -maxdepth 3 -name '*.app' -print -quit)
           mkdir -p Payload && cp -R "$app" Payload/
           zip -qry ZamaSniper-unsigned.ipa Payload
       - name: Signed archive (only when the Apple secrets are set)
@@ -414,3 +428,148 @@ jobs:
             game/export/ios/ZamaSniper-unsigned.ipa
             game/export/ios/build/ZamaSniper.xcarchive
           if-no-files-found: warn
+
+  macos:
+    name: Build macOS (universal, ad-hoc signed)
+    needs: [godot-templates]
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: godot-templates
+          path: ${{ runner.temp }}/templates
+      - name: Install Ninja
+        run: command -v ninja || brew install ninja
+      - name: Native library (macOS arm64 + x86_64)
+        run: |
+          export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+          cmake --preset macos-release
+          cmake --build --preset macos-release -j4
+          lib=game/bin/libzama.macos.template_release.universal.dylib
+          ls -la game/bin
+          lipo -archs "$lib" | tee /dev/stderr | grep -q 'x86_64' && lipo -archs "$lib" | grep -q 'arm64'
+      - name: Install Godot
+        run: |
+          curl -fsSL -o godot.zip \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_TAG}/Godot_v${GODOT_TAG}_macos.universal.zip"
+          unzip -q godot.zip -d "$RUNNER_TEMP/godot"
+          echo "GODOT=$RUNNER_TEMP/godot/Godot.app/Contents/MacOS/Godot" >> "$GITHUB_ENV"
+          dest="$HOME/Library/Application Support/Godot/export_templates/${GODOT_TEMPLATES_DIR}"
+          mkdir -p "$dest"
+          cp "$RUNNER_TEMP/templates/macos.zip" "$RUNNER_TEMP/templates/version.txt" "$dest/"
+      - name: Export the app
+        run: |
+          version="$(tr -d '[:space:]' < VERSION)"
+          sed -i '' -e "/^\[preset.5.options\]/,/^\[/ s/^application\/short_version=.*/application\/short_version=\"$version\"/" \
+                    -e "/^\[preset.5.options\]/,/^\[/ s/^application\/version=.*/application\/version=\"$version\"/" game/export_presets.cfg
+          "$GODOT" --headless --path game --import
+          mkdir -p game/export/macos
+          "$GODOT" --headless --path game --export-release "macOS" export/macos/ZamaSniper.zip
+          test -s game/export/macos/ZamaSniper.zip
+      - name: Check the app (signature, library, smoke test)
+        timeout-minutes: 10
+        run: |
+          mkdir -p "$RUNNER_TEMP/app"
+          ditto -x -k game/export/macos/ZamaSniper.zip "$RUNNER_TEMP/app"
+          app=$(find "$RUNNER_TEMP/app" -maxdepth 1 -name '*.app' -print -quit)
+          test -n "$app"
+          find "$app/Contents" -name 'libzama*'
+          find "$app/Contents" -name 'libzama*.dylib' | grep -q .
+          codesign --verify --deep --verbose=2 "$app"
+          exe=$(find "$app/Contents/MacOS" -maxdepth 1 -type f -perm -u+x -print -quit)
+          "$exe" --headless -- --sound-test="$RUNNER_TEMP/sound-test.wav" | tail -n 20
+          test -s "$RUNNER_TEMP/sound-test.wav"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ZamaSniper-macos
+          path: game/export/macos/ZamaSniper.zip
+          if-no-files-found: error
+
+  # Packs every platform's build into release files. They are kept as a run
+  # artifact on every run; a v* tag also puts them on a GitHub release.
+  release:
+    name: Release files
+    needs: [export, android-play, ios, macos]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ZamaSniper-*
+          path: artifacts
+      - name: Version
+        run: |
+          version="$(tr -d '[:space:]' < VERSION)"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]] && [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match the VERSION file ($version). Push v$version, or change VERSION first."
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Pack the files
+        run: |
+          find artifacts -type f | sort
+          v="$VERSION"
+          out="$GITHUB_WORKSPACE/dist"
+          mkdir -p "$out"
+
+          # Windows: the game and its library in one zip.
+          (cd artifacts/ZamaSniper-windows && zip -qr "$out/ZamaSniper-$v-windows-x86_64.zip" .)
+
+          # Linux: tar keeps the executable bit, which artifacts lose.
+          chmod +x artifacts/ZamaSniper-linux/ZamaSniper.x86_64
+          tar -czf "$out/ZamaSniper-$v-linux-x86_64.tar.gz" -C artifacts/ZamaSniper-linux .
+
+          # macOS: Godot's zip of the app, ad-hoc signed.
+          cp artifacts/ZamaSniper-macos/ZamaSniper.zip "$out/ZamaSniper-$v-macos-universal.zip"
+
+          # Android: the signed release APK when the keystore secrets are set,
+          # otherwise the debug APK (an unsigned APK can't be installed).
+          if [ -f artifacts/ZamaSniper-android/ZamaSniper-release.apk ]; then
+            cp artifacts/ZamaSniper-android/ZamaSniper-release.apk "$out/ZamaSniper-$v-android.apk"
+          else
+            cp artifacts/ZamaSniper-android/ZamaSniper-debug.apk "$out/ZamaSniper-$v-android-debug.apk"
+          fi
+          # The Google Play bundle, only when it is signed.
+          aab=artifacts/ZamaSniper-play-aab/ZamaSniper.aab
+          if keytool -printcert -jarfile "$aab" 2>/dev/null | grep -q 'Owner:'; then
+            cp "$aab" "$out/ZamaSniper-$v-android-play.aab"
+          fi
+
+          # iOS: unsigned, for re-signing with your own Apple account.
+          ipa=$(find artifacts/ZamaSniper-ios -name 'ZamaSniper-unsigned.ipa' -print -quit)
+          if [ -n "$ipa" ]; then cp "$ipa" "$out/ZamaSniper-$v-ios-unsigned.ipa"; fi
+
+          (cd "$out" && sha256sum ZamaSniper-* > SHA256SUMS.txt)
+          ls -la "$out"
+          cat "$out/SHA256SUMS.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: dist
+          if-no-files-found: error
+      - name: Publish the GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          Downloads:
+
+          - **Windows:** unzip the Windows file and run `ZamaSniper.exe`.
+          - **Linux:** extract the tar.gz and run `./ZamaSniper.x86_64`.
+          - **macOS:** unzip and open the app. It is not notarised, so the first time right-click it and choose Open.
+          - **Android:** install the APK.
+          - **iOS:** the IPA is unsigned; sign it with your own Apple account to install it.
+
+          No graphics card? Start it with `--rendering-method gl_compatibility -- --quality=potato`.
+          NOTES
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --verify-tag \
+              --title "Zama Sniper $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+          fi

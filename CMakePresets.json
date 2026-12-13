@@ -61,6 +61,25 @@
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" }
     },
     {
+      "name": "macos-debug",
+      "displayName": "macOS universal (arm64 + x86_64) – debug (on a Mac with Xcode)",
+      "inherits": "base",
+      "generator": "Ninja",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "GODOTCPP_TARGET": "template_debug",
+        "CMAKE_OSX_ARCHITECTURES": "arm64;x86_64",
+        "CMAKE_OSX_DEPLOYMENT_TARGET": "11.0"
+      },
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" }
+    },
+    {
+      "name": "macos-release",
+      "displayName": "macOS universal (arm64 + x86_64) – release export (on a Mac with Xcode)",
+      "inherits": "macos-debug",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "GODOTCPP_TARGET": "template_release" }
+    },
+    {
       "name": "ios-arm64-debug",
       "displayName": "iOS arm64 – debug (on a Mac with Xcode)",
       "inherits": "base",
@@ -89,6 +108,8 @@
     { "name": "android-arm64-release", "configurePreset": "android-arm64-release" },
     { "name": "linux-debug", "configurePreset": "linux-debug" },
     { "name": "linux-release", "configurePreset": "linux-release" },
+    { "name": "macos-debug", "configurePreset": "macos-debug" },
+    { "name": "macos-release", "configurePreset": "macos-release" },
     { "name": "ios-arm64-debug", "configurePreset": "ios-arm64-debug" },
     { "name": "ios-arm64-release", "configurePreset": "ios-arm64-release" }
   ]

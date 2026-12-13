@@ -256,11 +256,24 @@ The game uses the Mobile renderer on phones and the same C++ code as on desktop.
 
 `.github/workflows/build.yml` runs on every push to `main`, on pull requests, and by hand (Actions > Build > Run workflow). It:
 
-1. builds the C++ library for Linux, Windows, Android (debug and release) and iOS;
+1. builds the C++ library for Linux, Windows, macOS (arm64 and x86_64 in one file), Android (debug and release) and iOS;
 2. imports the project and runs `--sound-test` as a smoke test;
 3. exports Linux and Windows builds, an Android debug APK and an Android release APK;
 4. exports the Android app bundle for Google Play (`com.quantumbilling.zamasniper`, Gradle build, target API 36). A `v*` tag, or a manual run with **publish** ticked, sends it to the Google Play production track; the version name is the tag (or the `VERSION` file) and the version code the run number. Release notes are in `distribution/whatsnew/`;
-5. on macOS, exports the Xcode project and compiles it for iPhone without signing.
+5. on macOS, exports the Xcode project and compiles it for iPhone without signing;
+6. on macOS, exports the Mac app (one app for Apple Silicon and Intel, ad-hoc signed) and runs the smoke test in it;
+7. packs every platform into release files (the **release-files** artifact).
+
+### Making a release
+
+Set the version in the `VERSION` file, then push a tag with the same number:
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+The workflow builds everything and makes a GitHub release with the Windows zip, the Linux tar.gz, the macOS zip, the Android APK (signed, or the debug APK when there is no keystore), the Google Play bundle when it is signed, the unsigned iOS IPA and `SHA256SUMS.txt`. A tag that doesn't match `VERSION` stops the run before anything is published. The same tag also sends the app bundle to Google Play production when the Google Play secrets are set.
 
 The builds are under the run's **Artifacts**. With no secrets set, everything still builds: the Android release APK is unsigned and the iOS app is unsigned, so it can't be installed on a phone as it is.
 
