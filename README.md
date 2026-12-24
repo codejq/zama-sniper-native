@@ -294,7 +294,7 @@ git tag v1.0.0
 git push origin v1.0.0
 ```
 
-The workflow builds everything and makes a GitHub release with the Windows zip, the Linux tar.gz, the macOS zip, the Android APK (signed, or the debug APK when there is no keystore), the Google Play bundle when it is signed, the unsigned iOS IPA and `SHA256SUMS.txt`. A tag that doesn't match `VERSION` stops the run before anything is published. The same tag also sends the app bundle to Google Play production when the Google Play secrets are set.
+The workflow builds everything and makes a GitHub release with the Windows zip, the Linux tar.gz, the macOS zip, the Android APK (signed, or the debug APK when there is no keystore), the Google Play bundle when it is signed, the unsigned iOS IPA and `SHA256SUMS.txt`. A tag that doesn't match `VERSION` stops the run before anything is published. If GitHub's Mac runners are too busy to start the macOS or iOS job, the release still goes out with the other platforms; use **Re-run failed jobs** on that run to add the Mac and iOS files. The same tag also sends the app bundle to Google Play production when the Google Play secrets are set.
 
 The builds are under the run's **Artifacts**. With no secrets set, everything still builds: the Android release APK is unsigned and the iOS app is unsigned, so it can't be installed on a phone as it is.
 

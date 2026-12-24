@@ -488,9 +488,17 @@ jobs:
 
   # Packs every platform's build into release files. They are kept as a run
   # artifact on every run; a v* tag also puts them on a GitHub release.
+  # GitHub's macOS runners are sometimes too busy to start a job, which then
+  # ends as cancelled. A real macOS or iOS build failure still stops the
+  # release, but a cancelled Apple job doesn't: the release goes out with the
+  # other platforms, and "Re-run failed jobs" adds the Mac and iOS files later.
   release:
     name: Release files
     needs: [export, android-play, ios, macos]
+    if: >-
+      always() &&
+      needs.export.result == 'success' && needs.android-play.result == 'success' &&
+      needs.macos.result != 'failure' && needs.ios.result != 'failure'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -523,7 +531,11 @@ jobs:
           tar -czf "$out/ZamaSniper-$v-linux-x86_64.tar.gz" -C artifacts/ZamaSniper-linux .
 
           # macOS: Godot's zip of the app, ad-hoc signed.
-          cp artifacts/ZamaSniper-macos/ZamaSniper.zip "$out/ZamaSniper-$v-macos-universal.zip"
+          if [ -f artifacts/ZamaSniper-macos/ZamaSniper.zip ]; then
+            cp artifacts/ZamaSniper-macos/ZamaSniper.zip "$out/ZamaSniper-$v-macos-universal.zip"
+          else
+            echo "::warning::No macOS build in this run (no Mac runner started it). Re-run failed jobs to add it."
+          fi
 
           # Android: the signed release APK when the keystore secrets are set,
           # otherwise the debug APK (an unsigned APK can't be installed).
@@ -539,8 +551,12 @@ jobs:
           fi
 
           # iOS: unsigned, for re-signing with your own Apple account.
-          ipa=$(find artifacts/ZamaSniper-ios -name 'ZamaSniper-unsigned.ipa' -print -quit)
-          if [ -n "$ipa" ]; then cp "$ipa" "$out/ZamaSniper-$v-ios-unsigned.ipa"; fi
+          ipa=$(find artifacts -path '*ZamaSniper-ios*' -name 'ZamaSniper-unsigned.ipa' -print -quit)
+          if [ -n "$ipa" ]; then
+            cp "$ipa" "$out/ZamaSniper-$v-ios-unsigned.ipa"
+          else
+            echo "::warning::No iOS build in this run (no Mac runner started it). Re-run failed jobs to add it."
+          fi
 
           (cd "$out" && sha256sum ZamaSniper-* > SHA256SUMS.txt)
           ls -la "$out"
