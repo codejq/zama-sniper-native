@@ -361,6 +361,50 @@ void ZamaGame::enemy_rocket(const Vector3 &from, const Vector3 &to) {
 	sound().rocket_launch(from);
 }
 
+void ZamaGame::player_missile(const Vector3 &from, const Vector3 &dir) {
+	Projectile p;
+	p.missile = true;
+	p.friendly = true;
+	p.pos = from;
+	p.vel = dir.normalized() * 75.0f;
+	p.fuse = 6.0f;
+	// A white body with a burning tail, so it can be followed in flight.
+	p.mesh = memnew(MeshInstance3D);
+	Ref<BoxMesh> body;
+	body.instantiate();
+	body->set_size(Vector3(0.14f, 0.14f, 0.9f));
+	p.mesh->set_mesh(body);
+	p.mesh->set_material_override(Materials::solid(Color(0.9f, 0.9f, 0.88f), 0.5f));
+	Ref<SphereMesh> flame;
+	flame.instantiate();
+	flame->set_radius(0.12f);
+	flame->set_height(0.24f);
+	flame->set_radial_segments(8);
+	flame->set_rings(4);
+	MeshInstance3D *tail = memnew(MeshInstance3D);
+	tail->set_mesh(flame);
+	tail->set_material_override(Materials::glow(Color(1.0f, 0.55f, 0.15f), 6.0f));
+	tail->set_position(Vector3(0, 0, 0.5f));
+	tail->set_scale(Vector3(1, 1, 2.2f));
+	p.mesh->add_child(tail);
+	add_child(p.mesh);
+	p.mesh->look_at_from_position(from, from + dir, std::abs(dir.y) > 0.98f ? Vector3(0, 0, 1) : Vector3(0, 1, 0));
+	projectiles_.push_back(p);
+	sound().rocket_launch(from);
+	ai_.on_player_fired(from, from, dir);
+}
+
+bool ZamaGame::bullet_vs_flyers(const Vector3 &a, Vector3 &b, float damage) {
+	Vector3 at;
+	int i = flyers_.ray_hit(a, b, at);
+	if (i < 0 || !player_) return false;
+	b = at;
+	flyers_.damage(i, damage, *this, *player_);
+	hit_marker_ = 0.2f;
+	hit_marker_kill_ = false;
+	return true;
+}
+
 void ZamaGame::step_projectiles(float delta) {
 	if (projectiles_.empty()) return;
 	PhysicsDirectSpaceState3D *space = get_world_3d()->get_direct_space_state();
@@ -368,7 +412,28 @@ void ZamaGame::step_projectiles(float delta) {
 		Projectile &p = projectiles_[i];
 		p.age += delta;
 		bool boom = false;
-		if (p.rocket) {
+		if (p.missile) {
+			// Straight and fast; it bursts on the first thing in its way (a bird or
+			// drone too), or at the end of its fuel.
+			Vector3 prev = p.pos;
+			Vector3 next = p.pos + p.vel * delta;
+			TypedArray<RID> exclude;
+			if (player_) exclude.push_back(player_->get_rid());
+			Dictionary hit = space->intersect_ray(PhysicsRayQueryParameters3D::create(prev, next, LAYER_WORLD | LAYER_ROBOT | LAYER_CIVILIAN | LAYER_VEHICLE, exclude));
+			if (!hit.is_empty()) {
+				next = hit["position"];
+				boom = true;
+			}
+			Vector3 at;
+			if (flyers_.ray_hit(prev, next, at) >= 0) {
+				next = at;
+				boom = true;
+			}
+			p.pos = next;
+			p.fuse -= delta;
+			if (p.fuse <= 0) boom = true;
+			if (p.mesh) p.mesh->set_global_position(p.pos);
+		} else if (p.rocket) {
 			float k = std::min(1.0f, p.age / p.flight);
 			Vector3 prev = p.pos;
 			p.pos = p.from.lerp(p.to, k) + Vector3(0, std::sin(k * 3.14159f) * p.from.distance_to(p.to) * 0.06f, 0);
@@ -403,10 +468,15 @@ void ZamaGame::step_projectiles(float delta) {
 			Vector3 at = p.pos;
 			bool friendly = p.friendly;
 			bool rocket = p.rocket;
+			bool missile = p.missile;
+			float p_age = p.age;
 			if (p.mesh) p.mesh->queue_free();
 			projectiles_[i] = projectiles_.back();
 			projectiles_.pop_back();
-			if (rocket) explosion(at, friendly ? 9.0f : 5.5f, friendly ? 260.0f : 55.0f, friendly, KILL_EXPLOSION);
+			// Armed after 5 m, so one fired into a wall at his feet is a dud, not a blast.
+			if (missile && p_age < 0.07f) { fx_.spark(at, false); sound().impact(0); }
+			else if (missile) explosion(at, 8.0f, 320.0f, true, KILL_EXPLOSION);
+			else if (rocket) explosion(at, friendly ? 9.0f : 5.5f, friendly ? 260.0f : 55.0f, friendly, KILL_EXPLOSION);
 			else explosion(at, 7.0f, 230.0f, true, KILL_GRENADE);
 			continue;
 		}
@@ -456,6 +526,7 @@ void ZamaGame::explosion(const Vector3 &at, float radius, float damage, bool by_
 		if (d < radius) player_->damage(damage * (1.0f - d / radius) * (by_player ? 0.4f : 1.0f), at);
 	}
 	if (player_) vehicles_.blast(at, radius, damage * (by_player ? 0.4f : 1.0f), *this, *player_);
+	if (player_) flyers_.blast(at, radius, damage, by_player, *this, *player_);
 	ai_.scare(at, 40.0f);
 }
 
@@ -494,7 +565,7 @@ void ZamaGame::step_combat(float delta) {
 		if (end_timer_ <= 0) {
 			Session::mode = Session::Mode::Menu;
 			Session::menu_page = 5;   // results
-			get_tree()->reload_current_scene();
+			reload_with_loading(-1);
 		}
 	}
 }

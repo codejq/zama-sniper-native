@@ -32,7 +32,7 @@ tools\godot\Godot_v4.7.2-stable_win64_console.exe --headless --path game --impor
 
 ## Campaign: seven worlds
 
-The game opens on the main menu. Each mission is its own world, built from the same generator with a different land, sky, weather, enemy mix and goal. Finishing a mission unlocks the next one (later ones also need a rank).
+The game opens on the main menu. Each mission is its own world, built from the same generator with a different land, sky, weather, enemy mix and goal. Finishing a mission unlocks the next one (later ones also need a rank). Choosing a mission (or going back to the menu) shows a loading screen while the world is built, so the game never looks frozen.
 
 | # | World | Look and weather | Goal | Vehicles |
 | --- | --- | --- | --- | --- |
@@ -65,6 +65,20 @@ The career is saved in `user://profile.cfg`. Settings > Reset career starts agai
 - **Mounted gun:** the jeep and the truck have a machine gun. Aim with the mouse (or right stick) and click (RT) to fire. It overheats if you hold it too long. Its rounds hurt tanks.
 - **Knife (F):** kills a soldier outright from up close and badly hurts a robot. On an enemy that hasn't noticed you, it is a silent takedown.
 - **Grenades (G):** thrown in an arc, they bounce and explode after 2.2 s. You start with 3 (more with upgrades). Careful: your own blast hurts you too, and civilians.
+- **Missiles (X):** fly straight where you aim (auto-aim's lead included) and burst on the first thing they meet, birds and drones too. You carry 6 per mission; an Ammo Crate adds 2 (10 at most). They arm after 5 m, so one fired into a wall at your feet is a dud.
+
+## Birds and drones
+
+Ten kinds fly over every world. None of them has to be killed to finish a mission.
+
+- **Red bird:** a friend that glows red. Shoot it for 150 points and 40 health.
+- **Crow, hawk, eagle, vulture:** dive at you and peck (6 to 18 damage), then climb away and come back later. Eagles and vultures take two rifle rounds.
+- **Scout drone and gun drone:** keep their distance and shoot (single shots, or bursts of three).
+- **Kamikaze drone:** dives at you and explodes.
+- **Bomber drone:** hovers over you and drops bombs.
+- **Heavy drone:** tough; fires rockets from about 45 m.
+
+Rounds, the vehicle gun, grenades and missiles bring them down, and each one shot down gives points. A new one flies in a while later. They are not physics bodies, so auto-aim, line of sight and the enemy AI work exactly as before: auto-aim only ever picks robots, soldiers and tanks.
 
 ## Visual Studio
 
@@ -99,7 +113,7 @@ The keys are the same as the original browser game. Both layouts work at once.
 | Left click or Ctrl | Fire (rifle: one shot per click, ready again after 0.3 s, 10-round magazine; carbine: hold for automatic fire) |
 | T | Auto-aim on / off (on at the start) |
 | Tab or middle click | Auto-aim: next target |
-| V | Third person (whole sniper seen from behind the shoulder) / first person. The scope is always first person. |
+| V | View: third person (behind the shoulder), face view (in front of him, looking at his face) and first person, in turn. Moving and aiming work the same in every view. The scope is always first person. |
 | Right click (hold) or Right Shift (tap) | Scope (rifle) / aim down the sights (carbine) |
 | Mouse wheel, = / -, Numpad + / - | Zoom in / out while scoped (4x, 8x; 12x later) |
 | Shift | Sprint; while scoped, hold your breath to steady the reticle |
@@ -109,6 +123,7 @@ The keys are the same as the original browser game. Both layouts work at once.
 | E, Enter, Numpad Enter | Get in or out of a vehicle; skip the mission-complete screen |
 | F, mouse back button | Knife |
 | G, mouse forward button | Throw a grenade |
+| X | Fire a missile |
 | M | Back to the menu (while paused, dead or after the mission) |
 | H | Use a medkit (+80 health over 3 s) |
 | 1-5, Q, or the wheel when not aiming | 1 sniper rifle, 2 carbine, 3 SMG, 4 shotgun, 5 DMR; Q and the wheel go round the weapons you carry. Each gun is unlocked by taking one from a fallen enemy. |
@@ -125,6 +140,7 @@ The keys are the same as the original browser game. Both layouts work at once.
 | RB, or D-pad up / down | Zoom |
 | L3 | Sprint; hold breath while scoped |
 | LB | Throw a grenade |
+| Paddle 1 | Fire a missile |
 | R3 | Knife |
 | A | Jump (brake while driving); restart after you die |
 | B | Crouch |
@@ -133,15 +149,16 @@ The keys are the same as the original browser game. Both layouts work at once.
 | Y | Switch weapon (rifle / carbine) |
 | D-pad right | Get in or out of a vehicle |
 | D-pad left | Use a medkit |
-| Share / Capture | Third person / first person |
+| Share / Capture | Next view (third person, face view, first person) |
 | Start | Pause; restart after you die |
 
 **Phones, tablets and touch screens.** Touch controls are on from the start on Android and iOS. On a PC with a touch screen they appear the moment you touch it, and hide again when you use the keyboard, mouse or a pad.
 
 - A stick on the left moves you; drag anywhere on the right to look around.
 - FIRE: tap for one shot, hold for automatic guns, and drag from it to aim while you fire.
-- SCOPE, JUMP, CROUCH, RELOAD, KNIFE, GRENADE, WEAPON (next gun) and a pause button (II).
-- Near a vehicle a DRIVE button shows. While driving, the stick drives and steers, BRAKE is the handbrake, EXIT gets out and FIRE works the mounted gun.
+- SCOPE, JUMP, CROUCH, RELOAD, KNIFE, GRENADE, MISSILE (with the number left under it), WEAPON (next gun), VIEW (third person, face view, first person) and a pause button (II).
+- Near a vehicle a big gold DRIVE button shows, and a message says to tap it. While driving, the stick drives and steers, BRAKE is the handbrake, the gold EXIT button gets out and FIRE works the mounted gun.
+- The menus use bigger letters and larger buttons on phones and tablets.
 - Paused or dead: RESUME, RETRY and MENU buttons. The Android back button opens the pause menu, or goes back a page in the menus.
 - Buttons stay clear of the notch and rounded corners, and the phone vibrates on hits and explosions.
 
@@ -237,6 +254,10 @@ Put these after `--`, for example `tools\run.cmd -- --quality=low --seed=7`.
 | `--no-perf` | Hide the performance line (it is off by default on phones; F3 toggles it). |
 | `--vehicle=N` | With `--at-vehicle`: start in vehicle N of the mission. |
 | `--drive-test` | Drive the vehicle by itself (throttle, turns, handbrake) for checking how it handles. |
+| `--sky-test` | Line every kind of bird and drone up ahead, hovering (for checking how they look). `--sky-attack` does the same but lets them attack. |
+| `--sky-shoot` | Shoot the nearest bird or drone five times with the rifle and once with a missile, printing the score (for testing hits). |
+| `--face-view` | Start in the face view. |
+| `--loading-shot` | With `--menu`: put the loading screen up and keep it there (for screenshots). |
 | `--sound-test=PATH.wav` | Render every action sound to a WAV file, print its levels, then quit. Used as the CI smoke test. |
 
 To try the phone renderer on a PC, add Godot's own flag **before** `--`:

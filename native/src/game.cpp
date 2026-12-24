@@ -4,6 +4,7 @@
 
 #include "actors.h"
 #include "hud.h"
+#include "loading.h"
 #include "levels.h"
 #include "menu.h"
 #include "player.h"
@@ -180,6 +181,7 @@ void ZamaGame::setup_input() {
 	// (G, mouse forward button, left bumper).
 	key("melee", KEY_F); mouse("melee", MOUSE_BUTTON_XBUTTON1); pad("melee", JOY_BUTTON_RIGHT_STICK);
 	key("grenade", KEY_G); mouse("grenade", MOUSE_BUTTON_XBUTTON2); pad("grenade", JOY_BUTTON_LEFT_SHOULDER);
+	key("missile", KEY_X); pad("missile", JOY_BUTTON_PADDLE1);
 	key("menu", KEY_M);
 	key("medkit", KEY_H); pad("medkit", JOY_BUTTON_DPAD_LEFT);
 	key("auto_aim", KEY_T);
@@ -432,8 +434,9 @@ void ZamaGame::_ready() {
 	// The preset's enemy and civilian numbers, scaled for this mission.
 	static QualityPreset scaled;
 	scaled = *q_;
-	int total = std::max(8, int(float(q_->robots) * 1.375f * def.enemies + 0.5f));
-	scaled.soldiers = int(float(total) * def.soldier_share + 0.5f);
+	// More robots and more soldiers than at first (about 40% more of each).
+	int total = std::max(10, int(float(q_->robots) * 1.95f * def.enemies + 0.5f));
+	scaled.soldiers = std::min(total - 1, int(float(total) * def.soldier_share + 0.5f) + 1);
 	scaled.robots = std::max(def.objective == Objective::Boss ? 1 : 0, total - scaled.soldiers);
 	scaled.civilians = int(float(q_->civilians) * def.civilians + 0.5f);
 	q_ = &scaled;
@@ -526,6 +529,17 @@ void ZamaGame::_ready() {
 	mission_.setup(this, *world_, ai_, tanks_, def, seed_);
 	vehicles_.spawn(this, *world_, def, seed_, 0.3f * float(Profile::get().upgrades[UP_VEHICLE]));
 	if (at_vehicle_) vehicles_.enter_first(*this, *player_);
+	// Birds and drones: more on the stronger presets (each is a handful of small meshes).
+	flyers_.spawn(this, *world_, 6 + 2 * std::clamp(q_->tier, 0, 4), seed_);
+	{
+		// Tests and screenshots: --sky-test lines every bird and drone up ahead;
+		// --face-view starts in the view that looks at the sniper's face.
+		const PackedStringArray args = OS::get_singleton()->get_cmdline_user_args();
+		if (args.has("--sky-attack")) flyers_.gather(player_->eye_position(), Vector3(-std::sin(player_->yaw()), 0, -std::cos(player_->yaw())), true);
+		if (args.has("--sky-shoot")) sky_test_shots_ = 6;
+		if (args.has("--sky-test")) flyers_.gather(player_->eye_position(), Vector3(-std::sin(player_->yaw()), 0, -std::cos(player_->yaw())));
+		if (args.has("--face-view")) player_->debug_face_view();
+	}
 	if (spawn_tank_ && tanks_.total() > 0) {
 		const Tank &t = tanks_.list()[0];
 		Vector3 away = Vector3(std::sin(t.heading + 1.2f), 0, std::cos(t.heading + 1.2f)) * 45.0f;
@@ -628,6 +642,16 @@ void ZamaGame::_ready() {
 	}
 	UtilityFunctions::print(vformat("Mission %d %s: %d robots, %d soldiers, %d tanks, %d vehicles", level_index_ + 1, def.name, robots_total_ - soldiers, soldiers, tanks_.total(), int(vehicles_.list().size())));
 	show_message(vformat(U("MISSION %d · %s · %s"), level_index_ + 1, def.name, mission_.short_goal()), 7.0f);
+	// The loading screen from the menu stays up over the first frames (shaders are
+	// still being compiled then) and fades away.
+	if (shot_path_.is_empty() && bench_seconds_ <= 0) {
+		CanvasLayer *layer = memnew(CanvasLayer);
+		layer->set_layer(100);
+		add_child(layer);
+		LoadingScreen *fade = memnew(LoadingScreen);
+		layer->add_child(fade);
+		fade->setup(level_index_, true);
+	}
 }
 
 void ZamaGame::_physics_process(double delta) {
@@ -636,6 +660,7 @@ void ZamaGame::_physics_process(double delta) {
 	vehicles_.step(float(delta), *this, *player_);
 	ai_.physics_step(float(delta), *player_, fx_);
 	tanks_.step(float(delta), *player_, ai_, *this);
+	flyers_.step(float(delta), *this, *player_);
 	step_pickups(float(delta));
 	step_gifts(float(delta));
 	step_traps();
@@ -668,6 +693,29 @@ void ZamaGame::_physics_process(double delta) {
 		player_->debug_fire();
 	}
 
+	// Test (--sky-shoot): five rifle shots and a missile at the nearest bird or drone.
+	if (sky_test_shots_ == 0 && sky_test_report_ && run_time_ > 11.0f) {
+		sky_test_report_ = false;
+		UtilityFunctions::print(vformat("Sky test result: score %d, flyers in the air %d, health %d, missiles %d", run_.score, flyers_.alive(), int(player_->health()), player_->missiles()));
+	}
+	if (sky_test_shots_ > 0 && run_time_ >= 4.0f + float(6 - sky_test_shots_) * 1.0f) {
+		sky_test_report_ = true;
+		Vector3 at;
+		if (flyers_.nearest(player_->eye_position(), at)) {
+			// Aim this tick, fire the next (the camera turns in the player's step).
+			player_->face(at + Vector3(0, 1.6f - (player_->eye_position().y - player_->get_global_position().y), 0));
+			if (!sky_test_aimed_) {
+				sky_test_aimed_ = true;
+				return;
+			}
+			if (sky_test_shots_ == 1) player_->debug_missile();
+			else player_->debug_fire();
+		}
+		sky_test_aimed_ = false;
+		sky_test_shots_--;
+		UtilityFunctions::print(vformat("Sky test: score %d, flyers in the air %d, health %d, missiles %d", run_.score, flyers_.alive(), int(player_->health()), player_->missiles()));
+	}
+
 	if (!ended_ && player_->is_dead()) {
 		String again = touch_ui_ ? String("Tap to try again.") : String("Press R to try again or M for the menu.");
 		end_mission(false, (player_->fell_in_trap() ? String("You fell into a spike trap! ") : String("Mission failed. ")) + again);
@@ -676,6 +724,11 @@ void ZamaGame::_physics_process(double delta) {
 
 void ZamaGame::_process(double delta) {
 	if (!q_) return;   // quitting to restart on the compatibility renderer
+	if (reload_pending_ && loading_ && loading_->shown(3)) {
+		loading_ = nullptr;
+		get_tree()->reload_current_scene();
+		return;
+	}
 	run_time_ += float(delta);
 	if (menu_mode_) {
 		// Screenshots of the menu (--menu --shot=...).
@@ -867,7 +920,24 @@ void ZamaGame::_notification(int what) {
 }
 
 void ZamaGame::restart() {
-	get_tree()->reload_current_scene();
+	reload_with_loading(level_index_);
+}
+
+// The next scene builds on the main thread and holds the screen still for a few
+// seconds: put the loading screen up first and reload once it has been drawn.
+void ZamaGame::reload_with_loading(int level) {
+	if (reload_pending_) return;
+	reload_pending_ = true;
+	if (!shot_path_.is_empty() || bench_seconds_ > 0) {
+		get_tree()->reload_current_scene();
+		return;
+	}
+	CanvasLayer *layer = memnew(CanvasLayer);
+	layer->set_layer(100);
+	add_child(layer);
+	loading_ = memnew(LoadingScreen);
+	layer->add_child(loading_);
+	loading_->setup(level, false);
 }
 
 void ZamaGame::cycle_quality() {
@@ -1143,7 +1213,7 @@ void ZamaGame::quit_to_menu() {
 	Session::menu_page = Session::has_result && Session::last_level == level_index_ ? Menu::RESULTS : Menu::MAIN;
 	paused_ = false;
 	sound().set_muted(false);
-	get_tree()->reload_current_scene();
+	reload_with_loading(-1);
 }
 
 } // namespace zama

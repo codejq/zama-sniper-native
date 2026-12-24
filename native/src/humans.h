@@ -27,7 +27,12 @@ struct Outfit {
 	godot::Color hair = godot::Color(0.12f, 0.08f, 0.05f);
 	bool long_hair = false;
 	bool camo = false;
+	// Camouflage colours (olive by default; the sniper wears snow white).
+	godot::Color camo_a = godot::Color(0.25f, 0.28f, 0.18f);
+	godot::Color camo_b = godot::Color(0.35f, 0.32f, 0.22f);
+	godot::Color camo_c = godot::Color(0.12f, 0.13f, 0.1f);
 	float skin = 1.0f;
+	godot::Color skin_tint = godot::Color(1, 1, 1);   // per channel; above 1 lightens
 	bool long_sleeves = true;
 	bool long_pants = true;
 	bool robe = false;        // a loose ankle-length thobe / abaya skirt over the legs

@@ -210,7 +210,8 @@ Ref<ShaderMaterial> dress(const Body &b, bool female, const Outfit &o, bool arms
 			String(o.shirt.to_html()).utf8().get_data() + String(o.pants.to_html()).utf8().get_data() +
 			String(o.wrap_a.to_html()).utf8().get_data() + String(o.wrap_b.to_html()).utf8().get_data() +
 			std::to_string(int(o.wrap_checked)) + std::to_string(int(o.head_cover)) + std::to_string(int(o.long_hair)) + String(o.hair.to_html()).utf8().get_data() + std::to_string(int(o.gloves_on)) + std::to_string(int(o.camo)) +
-			std::to_string(int(o.long_sleeves)) + std::to_string(int(o.long_pants)) + std::to_string(int(o.skin * 100));
+			std::to_string(int(o.long_sleeves)) + std::to_string(int(o.long_pants)) + std::to_string(int(o.skin * 100)) +
+			String(o.camo_a.to_html()).utf8().get_data() + std::to_string(int(o.skin_tint.r * 100)) + "," + std::to_string(int(o.skin_tint.g * 100)) + "," + std::to_string(int(o.skin_tint.b * 100)) + String(o.gloves.to_html()).utf8().get_data();
 	auto it = a.materials.find(key);
 	if (it != a.materials.end()) return it->second;
 	Ref<ShaderMaterial> m;
@@ -231,7 +232,11 @@ Ref<ShaderMaterial> dress(const Body &b, bool female, const Outfit &o, bool arms
 	m->set_shader_parameter("hair", o.hair);
 	m->set_shader_parameter("long_hair", o.long_hair);
 	m->set_shader_parameter("camo_on", o.camo);
+	m->set_shader_parameter("camo_a", o.camo_a);
+	m->set_shader_parameter("camo_b", o.camo_b);
+	m->set_shader_parameter("camo_c", o.camo_c);
 	m->set_shader_parameter("skin", o.skin);
+	m->set_shader_parameter("skin_tint", Vector3(o.skin_tint.r, o.skin_tint.g, o.skin_tint.b));
 	m->set_shader_parameter("sleeve_end", o.long_sleeves ? 0.67f : 0.4f);
 	m->set_shader_parameter("pants_end", o.long_pants ? 0.1f : 0.5f);
 	m->set_shader_parameter("body_scale", 1.81f / b.height);

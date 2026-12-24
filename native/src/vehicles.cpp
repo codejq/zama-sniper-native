@@ -519,7 +519,10 @@ void Vehicles::enter(int index, ZamaGame &game, Player &player) {
 	sound().door();
 	sound().starter();
 	const VehicleSpec &s = vehicle_spec(v.kind);
-	game.show_message(vformat(U("%s · W/S drive · A/D steer · mouse looks%s · Space handbrake (slide) · E gets out"), s.name, s.gun ? String(U(" · click fires the gun")) : String()), 4.0f);
+	if (game.touch().active)
+		game.show_message(vformat(U("%s · the stick drives and steers · drag to look%s · BRAKE slides · EXIT gets out"), s.name, s.gun ? String(U(" · FIRE shoots the gun")) : String()), 4.0f);
+	else
+		game.show_message(vformat(U("%s · W/S drive · A/D steer · mouse looks%s · Space handbrake (slide) · E gets out"), s.name, s.gun ? String(U(" · click fires the gun")) : String()), 4.0f);
 }
 
 void Vehicles::exit(ZamaGame &game, Player &player, bool thrown) {
@@ -611,7 +614,10 @@ void Vehicles::fire_gun(Vehicle &v, ZamaGame &game, Player &player) {
 	Dictionary hit = space->intersect_ray(q2);
 	sound().vehicle_gun();
 	game.player_fired(muzzle, ct.origin, dir);
-	if (!hit.is_empty()) {
+	Vector3 sky_end = hit.is_empty() ? end : Vector3(hit["position"]);
+	if (game.bullet_vs_flyers(muzzle, sky_end, 34.0f)) {
+		game.effects().tracer(muzzle, sky_end, false);
+	} else if (!hit.is_empty()) {
 		Vector3 at = hit["position"];
 		game.effects().tracer(muzzle, at, false);
 		game.set_hit_cause(KILL_VEHICLE);
@@ -905,6 +911,9 @@ void Vehicles::step(float dt, ZamaGame &game, Player &player) {
 			exit(game, player, false);
 		} else if (interact) {
 			exit(game, player, false);
+			// The same press must not put him straight back in: he now stands next
+			// to the vehicle, so the check below would find it and enter again.
+			interact = false;
 		} else {
 			drive(v, dt, game, player);
 			if (current_ >= 0) {
@@ -922,12 +931,18 @@ void Vehicles::step(float dt, ZamaGame &game, Player &player) {
 			const Vehicle &v = list_[i];
 			if (v.dead) continue;
 			float d = flat_dist(v.pos, feet);
-			if (d < vehicle_spec(v.kind).half_length + 2.2f && d < best && std::abs(feet.y - v.pos.y) < 2.5f) {
+			// A little more reach on a touch screen, where the DRIVE button is the only way in.
+			float reach = vehicle_spec(v.kind).half_length + (touch.active ? 3.5f : 2.2f);
+			if (d < reach && d < best && std::abs(feet.y - v.pos.y) < 2.5f) {
 				best = d;
 				nearby_ = int(i);
 			}
 		}
 		if (nearby_ >= 0 && interact) enter(nearby_, game, player);
+		// Say how to get in when he walks up to one.
+		if (nearby_ >= 0 && nearby_ != hinted_ && current_ < 0)
+			game.show_message(vformat(touch.active ? U("%s · tap DRIVE to get in") : U("%s · press E to get in"), vehicle_spec(list_[nearby_].kind).name), 2.5f);
+		hinted_ = nearby_;
 	}
 	if (!fx_scaled_) {
 		// Fewer dust puffs on the light presets (the software renderer pays for overdraw).

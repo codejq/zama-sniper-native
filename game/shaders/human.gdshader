@@ -27,6 +27,7 @@ uniform vec3 camo_a : source_color = vec3(0.25, 0.28, 0.18);
 uniform vec3 camo_b : source_color = vec3(0.35, 0.32, 0.22);
 uniform vec3 camo_c : source_color = vec3(0.12, 0.13, 0.1);
 uniform float skin = 1.0;
+uniform vec3 skin_tint = vec3(1.0);   // per channel, on top of `skin` (the sniper's fair skin)
 uniform float sleeve_end = 0.67;   // |x| where sleeves end (0.67 long, 0.4 short)
 uniform float pants_end = 0.1;     // height where trousers end (0.1 long, 0.5 shorts)
 uniform float body_scale = 1.0;    // 1.81 m / this body's height
@@ -64,7 +65,7 @@ void fragment() {
 	}
 	vec3 base = texture(albedo_tex, UV).rgb;
 	float shade = 0.86 + 0.18 * dot(base, vec3(0.299, 0.587, 0.114));
-	vec3 col = base * skin;
+	vec3 col = base * skin * skin_tint;
 	// 0 skin, 1 shirt, 2 trousers, 3 shoes, 4 gloves, 5 head cover, 6 hair
 	int part = 0;
 	bool head = !arm && r.y >= 1.49 && !(r.y < 1.58 && ax > 0.085);

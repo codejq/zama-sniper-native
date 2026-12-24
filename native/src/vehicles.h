@@ -105,6 +105,7 @@ private:
 	std::vector<Vehicle> list_;
 	godot::Camera3D *camera_ = nullptr;
 	int current_ = -1, nearby_ = -1;
+	int hinted_ = -1;   // the vehicle whose "get in" hint was shown last
 	float armour_ = 0;          // Armoury upgrade: damage the vehicle takes is cut by this
 	float enter_cd_ = 0;
 	godot::Vector3 cam_pos_;

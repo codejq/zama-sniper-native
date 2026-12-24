@@ -19,6 +19,7 @@
 #include "ai_director.h"
 #include "common.h"
 #include "effects.h"
+#include "flyers.h"
 #include "mission.h"
 #include "progress.h"
 #include "quality.h"
@@ -40,6 +41,7 @@ class Player;
 class Hud;
 class TouchControls;
 class Menu;
+class LoadingScreen;
 
 // What made a kill (for score, medals and the run's stats).
 enum KillCause { KILL_RIFLE = 0, KILL_GUN, KILL_MELEE, KILL_GRENADE, KILL_VEHICLE, KILL_EXPLOSION };
@@ -85,6 +87,8 @@ public:
 	int civilians_hit() const { return civilians_hit_; }
 	bool touch_ui() const { return touch_.active; }
 	void restart();
+	// Shows the loading screen, then reloads the scene into `level` (-1: the menu).
+	void reload_with_loading(int level);
 	bool paused() const { return paused_; }
 	void set_paused(bool paused);
 	void cycle_quality();
@@ -95,6 +99,12 @@ public:
 	// Close combat, explosions and the score (combat.cpp).
 	void melee_attack(const godot::Vector3 &pos, const godot::Vector3 &fwd);
 	void throw_grenade(const godot::Vector3 &from, const godot::Vector3 &vel);
+	// The sniper's missile: flies straight from `from` along `dir` and explodes on impact.
+	void player_missile(const godot::Vector3 &from, const godot::Vector3 &dir);
+	// A round of the sniper's from `a` to `b` (where it hit the world, or its end):
+	// true if a bird or drone took it first (`b` becomes where).
+	bool bullet_vs_flyers(const godot::Vector3 &a, godot::Vector3 &b, float damage);
+	const Flyers &flyers() const { return flyers_; }
 	void enemy_rocket(const godot::Vector3 &from, const godot::Vector3 &to);
 	// A blast at `at`: hurts everything within `radius` (players' own blasts hurt them less).
 	void explosion(const godot::Vector3 &at, float radius, float damage, bool by_player, KillCause cause);
@@ -178,6 +188,7 @@ private:
 		godot::Vector3 pos, vel, from, to;
 		float age = 0, fuse = 0, flight = 0;
 		bool rocket = false;     // flies from `from` to `to` (else a bouncing grenade)
+		bool missile = false;    // the sniper's missile: flies straight along `vel`
 		bool friendly = false;   // the player's (airstrike) or an enemy's
 	};
 	std::vector<Projectile> projectiles_;
@@ -185,7 +196,10 @@ private:
 	RunStats run_;
 	Mission mission_;
 	Vehicles vehicles_;
+	Flyers flyers_;
 	Menu *menu_ = nullptr;
+	LoadingScreen *loading_ = nullptr;
+	bool reload_pending_ = false;
 	bool menu_mode_ = false;
 	int level_index_ = 0;
 	int combo_ = 1, multi_ = 0, streak_ = 0, rewards_ = 0;
@@ -244,6 +258,8 @@ private:
 	float win_at_ = 0, grenade_at_ = 0, melee_at_ = 0;
 	bool shot_skip_career_ = true;   // screenshots and benchmarks leave the career alone
 	bool cli_menu_ = false, at_vehicle_ = false, seed_set_ = false;
+	int sky_test_shots_ = 0;   // --sky-shoot
+	bool sky_test_report_ = false, sky_test_aimed_ = false;
 	bool give_carbine_ = false;   // debug: start with the carbine in hand   // debug: fire one shot at this time (seconds)
 };
 

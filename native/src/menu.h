@@ -48,7 +48,18 @@ private:
 	void draw_panel(const godot::Rect2 &r, float ui);
 	int level_for_background() const;
 
+	// Font size in pixels: bigger on phones, where the menu would otherwise be too small to read.
+	int px(float n, float ui) const { return int(n * ui * fscale_); }
+	// The same, made smaller until `text` fits in `width`.
+	int fit_px(const godot::String &text, float n, float ui, float width) const;
+	void start_loading(int level);
+
 	ZamaGame *game_ = nullptr;
+	bool phone_ = false;      // phone or tablet: big letters, compact layout
+	float fscale_ = 1.0f;
+	int loading_level_ = -1;  // a mission was chosen: the loading screen is up
+	bool loading_hold_ = false;   // --loading-shot: keep it up for a screenshot
+	class LoadingScreen *loading_ = nullptr;
 	int page_ = MAIN;
 	int selected_ = 0;
 	std::vector<Item> items_;

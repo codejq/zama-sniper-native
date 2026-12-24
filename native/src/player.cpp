@@ -223,6 +223,25 @@ void Player::setup(ZamaGame *game, TouchState *touch, float view_distance) {
 }
 
 // The rifle and the arms holding it. Units are metres in camera space, -Z forward.
+// The sniper: a white snow suit with pale grey camouflage, white gloves and light
+// boots, fair skin, and his face uncovered (short dark hair) for the face view.
+static Outfit sniper_outfit() {
+	Outfit o;
+	o.shirt = Color(0.9f, 0.91f, 0.92f);
+	o.pants = Color(0.86f, 0.87f, 0.88f);
+	o.shoes = Color(0.72f, 0.73f, 0.74f);
+	o.gloves = Color(0.88f, 0.88f, 0.89f);
+	o.gloves_on = true;
+	o.camo = true;
+	o.camo_a = Color(0.92f, 0.93f, 0.94f);
+	o.camo_b = Color(0.8f, 0.82f, 0.84f);
+	o.camo_c = Color(0.66f, 0.68f, 0.7f);
+	o.head_cover = false;
+	o.hair = Color(0.1f, 0.07f, 0.05f);
+	o.skin_tint = Color(1.45f, 1.58f, 1.8f);   // fair skin
+	return o;
+}
+
 void Player::build_view_model() {
 	view_model_ = memnew(Node3D);
 	camera_->add_child(view_model_);
@@ -262,11 +281,7 @@ void Player::build_view_model() {
 
 	// Arms: the human body in a camouflage jacket and gloves, only the arms drawn,
 	// posed once so the right hand holds the grip and the left the fore-end.
-	Outfit o;
-	o.shirt = Color(0.25f, 0.28f, 0.19f);
-	o.gloves = Color(0.13f, 0.12f, 0.1f);
-	o.gloves_on = true;
-	o.camo = true;
+	Outfit o = sniper_outfit();
 	Node3D *arms = humans::create(false, o, true);
 	if (!arms) return;
 	const float s = 1.12f;
@@ -613,6 +628,7 @@ void Player::step(double delta_d) {
 	const bool captured = in->get_mouse_mode() == Input::MOUSE_MODE_CAPTURED;
 	if (driving_) {
 		// In a vehicle: the vehicle moves him and fires its own gun; health still mends.
+		touch_->missile = touch_->view_next = false;
 		set_velocity(Vector3());
 		view_model_->set_visible(false);
 		if (body_) body_->set_visible(false);
@@ -654,7 +670,21 @@ void Player::step(double delta_d) {
 		pitch_ = std::sin(autopilot_time_ * 0.4f) * 0.15f;
 	}
 	// ---- Auto-aim: lay the sight on the most dangerous enemy in view ----
-	if (in->is_action_just_pressed("view")) third_person_ = !third_person_;
+	// V (or VIEW on a phone): behind him, facing him, then through his eyes.
+	if (in->is_action_just_pressed("view") || touch_->view_next) {
+		if (third_person_ && !face_view_) {
+			face_view_ = true;
+			game_->show_message("FACE VIEW", 1.2f);
+		} else if (face_view_) {
+			face_view_ = false;
+			third_person_ = false;
+			game_->show_message("FIRST PERSON", 1.2f);
+		} else {
+			third_person_ = true;
+			game_->show_message("THIRD PERSON", 1.2f);
+		}
+	}
+	touch_->view_next = false;
 	if (in->is_action_just_pressed("auto_aim")) {
 		auto_aim_ = !auto_aim_;
 		game_->show_message(auto_aim_ ? "AUTO-AIM ON (T)" : "AUTO-AIM OFF (T)", 1.5f);
@@ -894,7 +924,10 @@ void Player::step(double delta_d) {
 		if ((in->is_action_just_pressed("melee") || touch_->melee) && melee_cooldown_ <= 0) melee();
 		if ((in->is_action_just_pressed("grenade") || touch_->grenade) && grenade_cooldown_ <= 0) throw_grenade();
 	}
-	touch_->melee = touch_->grenade = false;
+	// Missiles (X / MISSILE): any time the hands are free, scoped or not.
+	missile_cooldown_ = std::max(0.0f, missile_cooldown_ - delta);
+	if ((in->is_action_just_pressed("missile") || touch_->missile) && missile_cooldown_ <= 0 && ready) fire_missile();
+	touch_->melee = touch_->grenade = touch_->missile = false;
 	if (melee_anim_ > 0) {
 		// A quick stab forward with the whole view model.
 		float k = std::sin((1.0f - melee_anim_ / 0.35f) * 3.14159f);
@@ -1062,6 +1095,13 @@ void Player::step_bullets(float delta) {
 		// The first tracer segment starts at the muzzle so the shot reads from the hip.
 		Vector3 draw_from = (b.age == 0 && !is_scoped()) ? muzzle : start;
 		b.age += delta;
+		// Birds and drones are not physics bodies: test the same segment against them.
+		Vector3 sky_end = hit.is_empty() ? end : Vector3(hit["position"]);
+		if (game_->bullet_vs_flyers(start, sky_end, b.body_damage)) {
+			game_->effects().tracer(draw_from, sky_end, false);
+			bullets_.erase(bullets_.begin() + i);
+			continue;
+		}
 		if (!hit.is_empty()) {
 			Vector3 p = hit["position"];
 			game_->effects().tracer(draw_from, p, false);
@@ -1123,6 +1163,7 @@ bool Player::add_medkits(int n) {
 
 void Player::refill_ammo() {
 	rifle_state_.reserve = std::max(rifle_state_.reserve, 40);
+	add_missiles(2);
 	for (CarbineState &g : guns_)
 		if (g.owned) g.reserve = std::max(g.reserve, g.spec().pickup_rounds * 2);
 }
@@ -1140,15 +1181,7 @@ void Player::lose_power(float share) {
 // ---- Third-person body: the whole sniper, animated, the rifle at the shoulder ----
 
 void Player::build_body() {
-	Outfit o;
-	o.shirt = Color(0.25f, 0.28f, 0.19f);
-	o.pants = Color(0.23f, 0.24f, 0.17f);
-	o.shoes = Color(0.16f, 0.12f, 0.08f);
-	o.gloves = Color(0.13f, 0.12f, 0.1f);
-	o.gloves_on = true;
-	o.camo = true;
-	o.wrap_a = Color(0.27f, 0.29f, 0.2f);   // olive balaclava
-	o.wrap_b = Color(0.2f, 0.22f, 0.15f);
+	Outfit o = sniper_outfit();
 	Node3D *man = humans::create(false, o);
 	if (!man) return;
 	body_ = memnew(Node3D);
@@ -1206,7 +1239,11 @@ void Player::build_body() {
 void Player::step_camera() {
 	float aim = std::max(rifle_state_.aim, guns_[gun_].aim);
 	float tp = (third_person_ && body_ && !is_dead()) ? std::clamp(1.0f - aim * 1.6f, 0.0f, 1.0f) : 0.0f;
-	Vector3 off = Vector3(0.55f, 0.32f, 2.7f) * tp;
+	// Face view: in front of him and a little to the side, turned round to look at
+	// his face from his left (the rifle is on his right). Only the camera moves; he
+	// walks, turns and aims exactly as before.
+	face_cam_ = face_view_ && tp > 0.5f;
+	Vector3 off = face_cam_ ? Vector3(-0.4f, 0.0f, -1.75f) : Vector3(0.55f, 0.32f, 2.7f) * tp;
 	if (tp > 0) {
 		Vector3 from = head_->get_global_position();
 		Vector3 to = head_->get_global_transform().xform(off);
@@ -1220,6 +1257,7 @@ void Player::step_camera() {
 		}
 	}
 	camera_->set_position(off);
+	camera_->set_rotation(face_cam_ ? Vector3(-0.02f, 3.14159265f + 0.22f, 0) : Vector3());
 	// Debug: --body-cam looks at the sniper from the right side.
 	static const bool side_cam = OS::get_singleton()->get_cmdline_user_args().has("--body-cam");
 	if (side_cam && tp > 0) {
@@ -1450,6 +1488,8 @@ bool Player::aim_solution(Vector3 &dir) const {
 Vector3 Player::shot_direction() {
 	Vector3 dir;
 	if (auto_aim_ && locked_ && has_target() && aim_solution(dir)) return dir;
+	// Face view: the camera looks back at him, so he fires where his head points.
+	if (face_cam_) return -head_->get_global_transform().basis.get_column(2);
 	Transform3D cam = camera_->get_global_transform();
 	Vector3 fwd = -cam.basis.get_column(2);
 	if (camera_->get_position().length_squared() < 0.0001f) return fwd;
@@ -1527,6 +1567,25 @@ void Player::throw_grenade() {
 	Vector3 vel = dir * 15.0f + Vector3(0, 5.0f, 0) + get_velocity() * 0.5f;
 	game_->throw_grenade(from, vel);
 	game_->show_message(vformat(U("GRENADE OUT · %d LEFT"), grenades_), 1.2f);
+}
+
+void Player::fire_missile() {
+	if (missiles_ <= 0) {
+		game_->show_message("NO MISSILES LEFT", 1.2f);
+		missile_cooldown_ = 0.5f;
+		sound().dry_fire();
+		return;
+	}
+	missiles_--;
+	missile_cooldown_ = 1.2f;
+	// Same aim as the rifle (auto-aim's lead included), from the right shoulder.
+	Vector3 dir = shot_direction();
+	Basis b = get_global_transform().basis;
+	Vector3 from = eye_position() + dir * 0.9f + b.get_column(0).normalized() * 0.3f - Vector3(0, 0.15f, 0);
+	game_->player_missile(from, dir);
+	recoil_ += 0.03f;
+	pitch_ += 0.03f;
+	game_->show_message(vformat(U("MISSILE AWAY · %d LEFT"), missiles_), 1.2f);
 }
 
 } // namespace zama

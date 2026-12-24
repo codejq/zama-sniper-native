@@ -45,6 +45,8 @@ struct TouchState {
 	bool brake = false;           // held: the vehicle's handbrake
 	bool fire_held = false;       // held: automatic guns and the vehicle gun keep firing
 	bool weapon_next = false;     // edge: next weapon
+	bool missile = false;         // edge: fire a missile
+	bool view_next = false;       // edge: next camera view (behind, face, first person)
 	bool active = false;          // any touch input seen this session
 };
 

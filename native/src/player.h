@@ -87,6 +87,7 @@ constexpr float MAX_ARMOR = 100.0f, ARMOR_ABSORB = 0.6f, ARMOR_PER_PICKUP = 25.0
 // its own after a few seconds out of fire, and medkits (H) that heal 80 over 3 s.
 constexpr float MAX_HEALTH = 200.0f, MEDKIT_HEAL = 80.0f, MEDKIT_TIME = 3.0f;
 constexpr int MAX_MEDKITS = 5, START_MEDKITS = 3;
+constexpr int START_MISSILES = 6, MAX_MISSILES = 10;
 
 class Player : public godot::CharacterBody3D {
 	GDCLASS(Player, godot::CharacterBody3D)
@@ -120,6 +121,7 @@ public:
 	void boost(Boost b, float seconds) { boosts_[b] = std::max(boosts_[b], seconds); }
 	float boost_time(int b) const { return boosts_[b]; }
 	void heal_full() { health_ = max_health_; heal_left_ = 0; }
+	void heal(float amount) { if (!is_dead()) health_ = std::min(max_health_, health_ + amount); }
 	float max_health() const { return max_health_; }
 	// Armoury upgrades and the level's kit, applied once at the start of a mission.
 	struct Loadout {
@@ -167,11 +169,19 @@ public:
 	const godot::String &target_label() const { return target_label_; }
 	bool on_target() const { return locked_; }
 	bool third_person() const { return third_person_; }
+	// Face view: the camera in front of the sniper, looking at his face (V cycles
+	// behind, face and first person). Moving and aiming work as in the other views.
+	bool face_view() const { return face_cam_; }
+	// Missiles: a few per mission, fired with X or the MISSILE button.
+	int missiles() const { return missiles_; }
+	void add_missiles(int n) { missiles_ = std::min(MAX_MISSILES, missiles_ + n); }
 	// Gamepad in use most recently (HUD shows pad hints).
 	bool using_gamepad() const { return using_pad_; }
 
 	void debug_fire() { if (weapon_ == Weapon::Rifle) fire(); else fire_carbine(); }
 	void debug_use_carbine() { weapon_ = Weapon::Carbine; }
+	void debug_face_view() { third_person_ = true; face_view_ = true; }
+	void debug_missile() { fire_missile(); }
 	void debug_use_gun(int g) { gun_ = g; weapon_ = Weapon::Carbine; }
 	bool god_mode = false;    // benchmark and screenshot runs
 	bool autopilot = false;   // benchmark: walk and turn by itself
@@ -237,6 +247,9 @@ private:
 	bool driving_ = false;
 	void melee();
 	void throw_grenade();
+	void fire_missile();
+	int missiles_ = START_MISSILES;
+	float missile_cooldown_ = 0;
 	float boosts_[BOOST_COUNT] = {};    // seconds left of each gift's effect
 	float trap_time_ = -1.0f;           // >= 0 while falling into a pit
 	godot::Vector3 trap_from_, trap_pit_;
@@ -255,6 +268,8 @@ private:
 
 	// Third-person body.
 	bool third_person_ = true;
+	bool face_view_ = false;   // the chosen view is the face view
+	bool face_cam_ = false;    // the camera is in front of him this frame
 	godot::Node3D *body_ = nullptr, *body_rifle_ = nullptr, *body_muzzle_ = nullptr;
 	godot::MeshInstance3D *body_flash_ = nullptr;
 	godot::Skeleton3D *body_sk_ = nullptr;

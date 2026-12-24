@@ -10,6 +10,7 @@
 
 #include <godot_cpp/classes/display_server.hpp>
 #include <godot_cpp/classes/font.hpp>
+#include <godot_cpp/classes/time.hpp>
 #include <godot_cpp/classes/input.hpp>
 #include <godot_cpp/classes/input_event_joypad_button.hpp>
 #include <godot_cpp/classes/input_event_key.hpp>
@@ -59,6 +60,10 @@ void Hud::_draw() {
 		draw_line(Vector2(c.x, c.y + 6), Vector2(c.x, c.y + r), line, 2 * ui);
 		for (int i = 1; i <= 4; i++) draw_line(Vector2(c.x - 8 * ui, c.y + i * r * 0.12f), Vector2(c.x + 8 * ui, c.y + i * r * 0.12f), line, 1.5f * ui);
 		draw_circle(c, 1.6f * ui, Color(1, 0.1f, 0.1f));
+	} else if (p->face_view()) {
+		// Facing the sniper: no crosshair (he aims away from the camera).
+		draw_string(font, Vector2(0, size.y * 0.5f + 160 * ui), game_->touch_ui() ? U("FACE VIEW · tap VIEW for first person") : U("FACE VIEW · V for first person"),
+				HORIZONTAL_ALIGNMENT_CENTER, size.x, int(14 * ui), Color(1, 1, 1, 0.6f));
 	} else {
 		Color w(1, 1, 1, 0.85f);
 		float g = 5 * ui, l = 9 * ui;
@@ -90,7 +95,7 @@ void Hud::_draw() {
 		// Touch players have no T, Tab or V keys, so they see the state without them.
 		const bool touch = game_->touch_ui();
 		String aa = p->auto_aim() ? (p->has_target() ? (touch ? U("AUTO-AIM ON") : U("AUTO-AIM ON · TAB NEXT · T OFF")) : U("AUTO-AIM ON · NO ENEMY WITHIN 15 M OR SHOOTING AT YOU")) : String(touch ? "AUTO-AIM OFF" : "AUTO-AIM OFF (T)");
-		if (!touch) aa += p->third_person() ? U(" · V FIRST PERSON") : U(" · V THIRD PERSON");
+		if (!touch) aa += p->face_view() ? U(" · V FIRST PERSON") : (p->third_person() ? U(" · V FACE VIEW") : U(" · V THIRD PERSON"));
 		draw_string(font, Vector2(0, 52 * ui), aa,
 				HORIZONTAL_ALIGNMENT_CENTER, size.x, int(13 * ui), Color(1, 1, 1, p->auto_aim() ? 0.75f : 0.5f));
 	}
@@ -307,7 +312,9 @@ void Hud::_draw() {
 	// Grenades and the knife, above the weapon slots.
 	{
 		float y = (game_->touch_ui() ? 40 * ui : size.y - 26 * ui) - 48 * ui;
-		String gl = p->using_gamepad() ? vformat("GRENADES %d (LB)   KNIFE (R3)", p->grenades()) : vformat("GRENADES %d (G)   KNIFE (F)", p->grenades());
+		String gl = p->using_gamepad() ? vformat("MISSILES %d   GRENADES %d (LB)   KNIFE (R3)", p->missiles(), p->grenades())
+				: (game_->touch_ui() ? vformat("MISSILES %d   GRENADES %d", p->missiles(), p->grenades())
+				: vformat("MISSILES %d (X)   GRENADES %d (G)   KNIFE (F)", p->missiles(), p->grenades()));
 		draw_string(font, Vector2(size.x - 460 * ui, y), gl, HORIZONTAL_ALIGNMENT_RIGHT, 436 * ui, int(13 * ui), Color(1, 1, 1, 0.7f));
 	}
 	// Vehicle: what is driven (health, gun heat), or the prompt to get in.
@@ -353,7 +360,7 @@ void Hud::_draw() {
 // ---------------------------------------------------------------------------
 // Touch controls
 // ---------------------------------------------------------------------------
-enum ButtonId { FIRE = 0, SCOPE, JUMP, CROUCH, RELOAD, KNIFE, GRENADE, USE, WEAPON, BRAKE, PAUSE, RESUME, RETRY, MENU };
+enum ButtonId { FIRE = 0, SCOPE, JUMP, CROUCH, RELOAD, KNIFE, GRENADE, USE, WEAPON, BRAKE, PAUSE, RESUME, RETRY, MENU, MISSILE, VIEW };
 
 void TouchControls::setup(ZamaGame *game) {
 	game_ = game;
@@ -419,9 +426,12 @@ void TouchControls::layout() {
 	set(KNIFE, "KNIFE", Vector2(R - 410 * u, s.y - 330 * u), 36, foot);
 	set(GRENADE, "GRENADE", Vector2(R - 310 * u, s.y - 380 * u), 36, foot);
 	set(WEAPON, "WEAPON", Vector2(R - 420 * u, s.y - 115 * u), 38, foot);
-	set(USE, driving ? "EXIT" : "DRIVE", driving ? Vector2(R - 90 * u, s.y - 330 * u) : Vector2(R - 160 * u, s.y - 440 * u), 40, (driving || near) && !over);
+	set(MISSILE, "MISSILE", Vector2(R - 420 * u, s.y - 440 * u), 40, foot);
+	// Getting in and out: a big gold button, so it is easy to find when it shows up.
+	set(USE, driving ? "EXIT" : "DRIVE", driving ? Vector2(R - 90 * u, s.y - 330 * u) : Vector2(R - 170 * u, s.y - 480 * u), 54, (driving || near) && !over);
 	set(BRAKE, "BRAKE", gun ? Vector2(R - 300 * u, s.y - 120 * u) : Vector2(R - 140 * u, s.y - 150 * u), gun ? 58 : 72, driving && !over);
 	set(PAUSE, "II", Vector2(R - 40 * u, s.y * 0.5f - 40 * u), 26, !over);
+	set(VIEW, "VIEW", Vector2(R - 40 * u, s.y * 0.5f - 110 * u), 26, foot);
 	Vector2 c = s * 0.5f + Vector2(0, 90 * u);
 	set(RESUME, "RESUME", c + Vector2(-130 * u, 0), 62, over && game_->paused() && !dead);
 	set(RETRY, "RETRY", c + Vector2(-130 * u, 0), 62, over && !game_->paused() && !(game_->mission_over() && game_->mission_won()));
@@ -445,7 +455,9 @@ void TouchControls::press(int id) {
 		case RELOAD: t.reload = true; break;
 		case KNIFE: t.melee = true; buzz(30); break;
 		case GRENADE: t.grenade = true; buzz(30); break;
-		case USE: t.interact = true; break;
+		case USE: t.interact = true; buzz(20); break;
+		case MISSILE: t.missile = true; buzz(40); break;
+		case VIEW: t.view_next = true; break;
 		case WEAPON: t.weapon_next = true; break;
 		case BRAKE: t.brake = true; break;
 		case PAUSE: game_->set_paused(true); break;
@@ -552,11 +564,21 @@ void TouchControls::_draw() {
 	for (const Button &b : buttons_) {
 		if (!b.shown) continue;
 		bool down = pressed_[b.id] >= 0;
-		draw_circle(b.pos, b.radius, Color(1, 1, 1, down ? 0.35f : 0.16f));
-		draw_arc(b.pos, b.radius, 0, 6.2832f, 40, Color(1, 1, 1, 0.5f), 2.0f * u);
+		if (b.id == USE) {
+			// Gold and gently pulsing, so DRIVE / EXIT stands out from the rest.
+			float pulse = 0.5f + 0.5f * std::sin(float(Time::get_singleton()->get_ticks_msec()) * 0.006f);
+			draw_circle(b.pos, b.radius, Color(1.0f, 0.78f, 0.25f, down ? 0.6f : 0.32f + 0.15f * pulse));
+			draw_arc(b.pos, b.radius, 0, 6.2832f, 40, Color(1.0f, 0.85f, 0.4f, 0.95f), 3.0f * u);
+		} else {
+			draw_circle(b.pos, b.radius, Color(1, 1, 1, down ? 0.35f : 0.16f));
+			draw_arc(b.pos, b.radius, 0, 6.2832f, 40, Color(1, 1, 1, 0.5f), 2.0f * u);
+		}
 		int fs = int((b.radius < 30 * u ? 18 : 16) * u);
 		while (fs > 9 && font->get_string_size(b.label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > b.radius * 1.8f) fs--;
 		draw_string(font, b.pos + Vector2(-b.radius, fs * 0.35f), b.label, HORIZONTAL_ALIGNMENT_CENTER, b.radius * 2, fs, Color(1, 1, 1, 0.9f));
+		// How many missiles are left, under the button.
+		if (b.id == MISSILE && game_->player())
+			draw_string(font, b.pos + Vector2(-b.radius, b.radius + 18 * u), vformat("%d LEFT", game_->player()->missiles()), HORIZONTAL_ALIGNMENT_CENTER, b.radius * 2, int(14 * u), Color(1, 1, 1, 0.8f));
 	}
 	if (overlay()) return;
 	if (stick_finger_ >= 0) {

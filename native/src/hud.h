@@ -25,7 +25,7 @@ private:
 
 // On-screen controls for phones and tablets: left half = move stick, right half =
 // look by dragging, buttons on the right for fire / scope / jump / crouch / reload,
-// knife, grenade, weapon and getting in or out of a vehicle. While driving the stick
+// knife, grenade, weapon, missile, view and getting in or out of a vehicle. While driving the stick
 // steers and drives and a BRAKE button pulls the handbrake. A pause button, and
 // RESUME / RETRY / MENU buttons on the pause, death and failure screens.
 //
@@ -56,7 +56,7 @@ private:
 
 	ZamaGame *game_ = nullptr;
 	bool mobile_ = false;
-	static constexpr int BUTTONS = 14;
+	static constexpr int BUTTONS = 16;
 	Button buttons_[BUTTONS];
 	int stick_finger_ = -1, look_finger_ = -1;
 	godot::Vector2 stick_origin_, stick_pos_;
