@@ -20,6 +20,10 @@ public:
 	// uv_scale: texture repeats per metre. triplanar: no UVs needed (rocks).
 	static godot::Ref<godot::StandardMaterial3D> pbr(const char *base, float uv_scale, const godot::Color &tint = godot::Color(1, 1, 1),
 			float roughness = 0.85f, float metallic = 0.0f, bool triplanar = false);
+	// The same, mapped on the object's own axes (triplanar in object space), for things
+	// that move (vehicles, guns, gear): the texture stays put on them.
+	static godot::Ref<godot::StandardMaterial3D> pbr_local(const char *base, float uv_scale, const godot::Color &tint = godot::Color(1, 1, 1),
+			float roughness = 0.85f, float metallic = 0.0f);
 
 	// Shader materials (game/shaders/*.gdshader).
 	static godot::Ref<godot::Material> terrain(bool detail);

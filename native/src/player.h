@@ -7,6 +7,7 @@
 //  * Auto-aim (T): the sniper picks the most dangerous enemy in sight (never through
 //    a civilian), turns onto it and lays the shot off for drop and movement, so the
 //    player only fires. Tab or the middle mouse button picks the next target.
+//    A drone that is attacking him is snapped onto too (see scan_targets).
 // Input: the browser game's keys (arrows + Ctrl, or WASD + mouse), gamepads
 // (see docs/PLAN.md "Controls") and the on-screen touch controls.
 #pragma once
@@ -164,7 +165,7 @@ public:
 	godot::Camera3D *camera() const { return camera_; }
 	// Auto-aim: the enemy the sniper is laid on (HUD marks it).
 	bool auto_aim() const { return auto_aim_; }
-	bool has_target() const { return target_robot_ >= 0 || target_tank_ >= 0; }
+	bool has_target() const { return target_robot_ >= 0 || target_tank_ >= 0 || target_flyer_ >= 0; }
 	godot::Vector3 target_point() const { return target_point_; }
 	const godot::String &target_label() const { return target_label_; }
 	bool on_target() const { return locked_; }
@@ -201,6 +202,8 @@ private:
 	void step_camera();
 	// Auto-aim.
 	void scan_targets(bool skip_current);
+	void scan_ground_targets(bool skip_current);
+	int pick_drone(int prefer, int skip) const;
 	bool refresh_target(float delta);
 	bool target_alive() const;
 	bool aim_solution(godot::Vector3 &dir) const;
@@ -280,7 +283,7 @@ private:
 	// Auto-aim.
 	bool auto_aim_ = true, locked_ = false;
 	float manual_look_ = 0, scan_timer_ = 0;
-	int target_robot_ = -1, target_tank_ = -1;
+	int target_robot_ = -1, target_tank_ = -1, target_flyer_ = -1;
 	bool target_head_ = false;
 	godot::Vector3 target_point_, target_vel_, target_prev_;
 	bool target_has_prev_ = false;

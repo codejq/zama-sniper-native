@@ -4,8 +4,9 @@
 //  * Drones: a scout and a gun drone that shoot, a kamikaze drone that dives and
 //    explodes, a bomber that drops bombs from above and a heavy drone with rockets.
 // They are not physics bodies: rounds, the vehicle gun, missiles and blasts test
-// against their spheres here, so nothing else (auto-aim, line of sight, the AI)
-// sees them or changes because of them.
+// against their spheres here, so nothing else (line of sight, the AI) sees them or
+// changes because of them. Auto-aim asks `attacking_drone` for drones that are
+// attacking the sniper right now, and only those.
 #pragma once
 
 #include "common.h"
@@ -56,13 +57,25 @@ public:
 	void gather(const godot::Vector3 &eye, const godot::Vector3 &forward, bool attack = false);
 	// The nearest flyer still in the air (tests). False if there is none.
 	bool nearest(const godot::Vector3 &from, godot::Vector3 &out) const;
+	// Auto-aim: true while flyer `index` is a drone attacking the sniper (diving at him,
+	// shooting, bombing or firing rockets); `pos` is where it is and `name` its kind.
+	bool attacking_drone(int index, godot::Vector3 &pos, const char **name = nullptr) const;
+	// Test (--drone-aim-test): one gun drone, attacking, off to the side of `eye`.
+	void debug_attacker(const godot::Vector3 &eye, const godot::Vector3 &forward);
+	// Drones shot down by the sniper since the mission started (tests).
+	int drones_down() const { return drones_down_; }
+	int size() const { return int(list_.size()); }
+	// Flyer `index`'s model and its kind (debug cameras).
+	godot::Node3D *node(int index) const { return index >= 0 && index < int(list_.size()) ? list_[index].node : nullptr; }
+	FlyerKind kind(int index) const { return index >= 0 && index < int(list_.size()) ? list_[index].kind : FlyerKind::Crow; }
 
 private:
 	enum State { CRUISE, ATTACK, RETREAT, FALLING, GONE };
 	struct Flyer {
 		FlyerKind kind = FlyerKind::Crow;
 		godot::Node3D *node = nullptr;
-		godot::Node3D *wing_l = nullptr, *wing_r = nullptr;   // birds
+		godot::Node3D *wing_l = nullptr, *wing_r = nullptr;   // birds: shoulder pivots
+		godot::Node3D *hand_l = nullptr, *hand_r = nullptr;   // and wrist pivots (the wing tips curl)
 		std::vector<godot::Node3D *> rotors;                    // drones
 		godot::Vector3 pos, vel, home;
 		float health = 1, altitude = 30, orbit = 40, angle = 0, phase = 0;
@@ -75,12 +88,16 @@ private:
 	FlyerKind pick_kind();
 	void steer(Flyer &f, const godot::Vector3 &target, float speed, float dt, float turn);
 
-	godot::Ref<godot::Mesh> ball_, box_, disc_;
+	godot::Ref<godot::Mesh> ball_, box_, disc_, cone_;
+	// Feathered panels (unit size, scaled per bird): inner wing, outer wing, tail fan.
+	godot::Ref<godot::Mesh> wing_in_, wing_out_, tail_;
 	godot::Node3D *parent_ = nullptr;
 	const World *world_ = nullptr;
 	std::vector<Flyer> list_;
 	Rng rng_;
 	float hint_ = 12.0f;   // seconds until the one-time hint about them
+	int drones_down_ = 0;
+	bool birds_placed_ = false;   // birds moved in round the sniper on the first step
 };
 
 } // namespace zama

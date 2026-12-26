@@ -1,11 +1,13 @@
 #include "player.h"
 
+#include "actors.h"
 #include "game.h"
 #include "humans.h"
 #include "materials.h"
 #include "audio.h"
 
 #include <godot_cpp/classes/box_mesh.hpp>
+#include <godot_cpp/classes/cylinder_mesh.hpp>
 #include <godot_cpp/classes/input.hpp>
 #include <godot_cpp/classes/input_event_joypad_button.hpp>
 #include <godot_cpp/classes/input_event_joypad_motion.hpp>
@@ -343,28 +345,45 @@ const GunSpec &gun_spec(Gun g) { return GUN_SPECS[std::clamp(int(g), 0, GUN_COUN
 // hold the rifle: the right wrist behind the grip, the left hand under the fore-end.
 Node3D *build_gun_mesh(Gun g, bool shadows, MeshInstance3D **flash_out) {
 	Node3D *root = memnew(Node3D);
-	Ref<Material> metal = Materials::metal(Color(0.1f, 0.1f, 0.11f));
-	Ref<Material> polymer = Materials::solid(Color(0.16f, 0.17f, 0.14f), 0.8f);
-	Ref<Material> wood = Materials::solid(Color(0.36f, 0.22f, 0.12f), 0.7f);
-	auto part = [&](const Vector3 &size, const Vector3 &pos, const Ref<Material> &mat, const Vector3 &rot = Vector3()) {
-		Ref<BoxMesh> b;
-		b.instantiate();
-		b->set_size(size);
+	// Blued steel with machining marks, a matt textured polymer and oiled walnut
+	// (the Poly Haven metal plate, cloth weave and wood textures, mapped on the gun).
+	Ref<Material> metal = Materials::pbr_local("metal", 9.0f, Color(0.2f, 0.2f, 0.22f), 0.38f, 0.85f);
+	Ref<Material> polymer = Materials::pbr_local("cloth", 14.0f, Color(0.2f, 0.21f, 0.17f), 0.75f, 0.0f);
+	Ref<Material> wood = Materials::pbr_local("wood_planks", 4.0f, Color(0.62f, 0.38f, 0.2f), 0.45f, 0.0f);
+	auto add = [&](const Ref<Mesh> &mesh, const Vector3 &pos, const Ref<Material> &mat, const Vector3 &rot) {
 		MeshInstance3D *mi = memnew(MeshInstance3D);
-		mi->set_mesh(b);
+		mi->set_mesh(mesh);
 		mi->set_material_override(mat);
 		mi->set_position(pos);
 		mi->set_rotation(rot);
 		mi->set_cast_shadows_setting(shadows ? GeometryInstance3D::SHADOW_CASTING_SETTING_ON : GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
 		root->add_child(mi);
 	};
+	auto part = [&](const Vector3 &size, const Vector3 &pos, const Ref<Material> &mat, const Vector3 &rot = Vector3()) {
+		Ref<BoxMesh> b;
+		b.instantiate();
+		b->set_size(size);
+		add(b, pos, mat, rot);
+	};
+	// Round parts (barrels, muzzles, tubes, scopes) lie along Z: `size` is the box
+	// they used to be, the cylinder fills its cross-section.
+	auto tube = [&](const Vector3 &size, const Vector3 &pos, const Ref<Material> &mat) {
+		Ref<CylinderMesh> c;
+		c.instantiate();
+		c->set_top_radius(std::min(size.x, size.y) * 0.5f);
+		c->set_bottom_radius(std::min(size.x, size.y) * 0.5f);
+		c->set_height(size.z);
+		c->set_radial_segments(12);
+		c->set_rings(1);
+		add(c, pos, mat, Vector3(1.5708f, 0, 0));
+	};
 	float muzzle = -0.68f;
 	switch (g) {
 		case Gun::Carbine:
 			part(Vector3(0.05f, 0.075f, 0.34f), Vector3(0, 0, 0.03f), metal);                          // receiver
 			part(Vector3(0.056f, 0.06f, 0.28f), Vector3(0, -0.01f, -0.27f), polymer);                  // handguard
-			part(Vector3(0.022f, 0.022f, 0.2f), Vector3(0, 0.005f, -0.5f), metal);                     // barrel
-			part(Vector3(0.04f, 0.04f, 0.06f), Vector3(0, 0.005f, -0.62f), metal);                     // muzzle brake
+			tube(Vector3(0.022f, 0.022f, 0.2f), Vector3(0, 0.005f, -0.5f), metal);                     // barrel
+			tube(Vector3(0.04f, 0.04f, 0.06f), Vector3(0, 0.005f, -0.62f), metal);                     // muzzle brake
 			part(Vector3(0.038f, 0.11f, 0.045f), Vector3(0, -0.075f, 0.13f), polymer, Vector3(0.35f, 0, 0)); // pistol grip
 			part(Vector3(0.036f, 0.16f, 0.07f), Vector3(0, -0.105f, -0.04f), metal, Vector3(-0.2f, 0, 0));   // magazine
 			part(Vector3(0.045f, 0.07f, 0.26f), Vector3(0, -0.02f, 0.33f), polymer);                   // stock
@@ -374,16 +393,18 @@ Node3D *build_gun_mesh(Gun g, bool shadows, MeshInstance3D **flash_out) {
 			part(Vector3(0.005f, 0.028f, 0.016f), Vector3(0.013f, 0.062f, 0.14f), metal);
 			part(Vector3(0.006f, 0.06f, 0.01f), Vector3(0, 0.05f, -0.38f), metal);                     // front post
 			part(Vector3(0.03f, 0.012f, 0.012f), Vector3(0, 0.024f, -0.38f), metal);                   // its base
+			for (int i = 0; i < 4; i++) part(Vector3(0.058f, 0.012f, 0.03f), Vector3(0, 0.012f, -0.2f - i * 0.045f), metal);   // handguard vents
+			part(Vector3(0.012f, 0.03f, 0.012f), Vector3(0, -0.045f, -0.36f), metal);                  // sling swivel
 			break;
 		case Gun::Smg:
 			part(Vector3(0.05f, 0.075f, 0.28f), Vector3(0, 0, 0.0f), metal);                           // receiver
 			part(Vector3(0.05f, 0.055f, 0.18f), Vector3(0, -0.01f, -0.22f), polymer);                  // handguard
-			part(Vector3(0.02f, 0.02f, 0.12f), Vector3(0, 0.005f, -0.36f), metal);                     // barrel
-			part(Vector3(0.034f, 0.034f, 0.08f), Vector3(0, 0.005f, -0.45f), metal);                   // muzzle
+			tube(Vector3(0.02f, 0.02f, 0.12f), Vector3(0, 0.005f, -0.36f), metal);                     // barrel
+			tube(Vector3(0.034f, 0.034f, 0.08f), Vector3(0, 0.005f, -0.45f), metal);                   // muzzle
 			part(Vector3(0.038f, 0.11f, 0.045f), Vector3(0, -0.075f, 0.12f), polymer, Vector3(0.35f, 0, 0)); // grip
 			part(Vector3(0.03f, 0.22f, 0.045f), Vector3(0, -0.14f, -0.06f), metal);                    // long straight magazine
-			part(Vector3(0.012f, 0.018f, 0.3f), Vector3(0.022f, -0.01f, 0.29f), metal);               // wire stock
-			part(Vector3(0.012f, 0.018f, 0.3f), Vector3(-0.022f, -0.01f, 0.29f), metal);
+			tube(Vector3(0.012f, 0.018f, 0.3f), Vector3(0.022f, -0.01f, 0.29f), metal);               // wire stock
+			tube(Vector3(0.012f, 0.018f, 0.3f), Vector3(-0.022f, -0.01f, 0.29f), metal);
 			part(Vector3(0.056f, 0.09f, 0.02f), Vector3(0, -0.02f, 0.44f), metal);                     // butt plate
 			part(Vector3(0.018f, 0.03f, 0.03f), Vector3(0, 0.05f, 0.1f), metal);                       // sights
 			part(Vector3(0.006f, 0.04f, 0.01f), Vector3(0, 0.045f, -0.3f), metal);
@@ -391,8 +412,8 @@ Node3D *build_gun_mesh(Gun g, bool shadows, MeshInstance3D **flash_out) {
 			break;
 		case Gun::Shotgun:
 			part(Vector3(0.055f, 0.08f, 0.3f), Vector3(0, 0, 0.0f), metal);                            // receiver
-			part(Vector3(0.028f, 0.028f, 0.62f), Vector3(0, 0.014f, -0.45f), metal);                   // barrel
-			part(Vector3(0.024f, 0.024f, 0.5f), Vector3(0, -0.022f, -0.39f), metal);                   // magazine tube
+			tube(Vector3(0.028f, 0.028f, 0.62f), Vector3(0, 0.014f, -0.45f), metal);                   // barrel
+			tube(Vector3(0.024f, 0.024f, 0.5f), Vector3(0, -0.022f, -0.39f), metal);                   // magazine tube
 			part(Vector3(0.052f, 0.05f, 0.2f), Vector3(0, -0.022f, -0.38f), wood);                     // pump
 			part(Vector3(0.04f, 0.1f, 0.045f), Vector3(0, -0.07f, 0.14f), wood, Vector3(0.35f, 0, 0)); // grip
 			part(Vector3(0.046f, 0.085f, 0.3f), Vector3(0, -0.03f, 0.32f), wood);                      // stock
@@ -403,16 +424,18 @@ Node3D *build_gun_mesh(Gun g, bool shadows, MeshInstance3D **flash_out) {
 		case Gun::Marksman:
 			part(Vector3(0.05f, 0.08f, 0.36f), Vector3(0, 0, 0.02f), metal);                           // receiver
 			part(Vector3(0.054f, 0.058f, 0.34f), Vector3(0, -0.01f, -0.32f), polymer);                 // handguard
-			part(Vector3(0.022f, 0.022f, 0.34f), Vector3(0, 0.005f, -0.64f), metal);                   // barrel
-			part(Vector3(0.04f, 0.04f, 0.07f), Vector3(0, 0.005f, -0.83f), metal);                     // muzzle brake
+			tube(Vector3(0.022f, 0.022f, 0.34f), Vector3(0, 0.005f, -0.64f), metal);                   // barrel
+			tube(Vector3(0.04f, 0.04f, 0.07f), Vector3(0, 0.005f, -0.83f), metal);                     // muzzle brake
 			part(Vector3(0.038f, 0.11f, 0.045f), Vector3(0, -0.075f, 0.14f), polymer, Vector3(0.35f, 0, 0)); // grip
 			part(Vector3(0.036f, 0.12f, 0.08f), Vector3(0, -0.09f, -0.04f), metal, Vector3(-0.15f, 0, 0));   // magazine
 			part(Vector3(0.045f, 0.08f, 0.28f), Vector3(0, -0.02f, 0.34f), polymer);                   // stock
 			part(Vector3(0.05f, 0.12f, 0.03f), Vector3(0, -0.03f, 0.49f), polymer);                    // butt pad
-			part(Vector3(0.036f, 0.036f, 0.3f), Vector3(0, 0.08f, 0.0f), metal);                       // scope
-			part(Vector3(0.046f, 0.046f, 0.04f), Vector3(0, 0.08f, -0.15f), metal);                    // objective bell
+			tube(Vector3(0.036f, 0.036f, 0.3f), Vector3(0, 0.08f, 0.0f), metal);                       // scope
+			tube(Vector3(0.046f, 0.046f, 0.04f), Vector3(0, 0.08f, -0.15f), metal);                    // objective bell
 			part(Vector3(0.016f, 0.035f, 0.02f), Vector3(0, 0.055f, -0.07f), metal);                   // rings
 			part(Vector3(0.016f, 0.035f, 0.02f), Vector3(0, 0.055f, 0.08f), metal);
+			tube(Vector3(0.03f, 0.03f, 0.004f), Vector3(0, 0.08f, -0.172f), Materials::solid(Color(0.12f, 0.2f, 0.3f), 0.05f));   // lens
+			part(Vector3(0.012f, 0.024f, 0.06f), Vector3(0, -0.04f, -0.42f), metal);                   // bipod lug
 			muzzle = -0.88f;
 			break;
 	}
@@ -692,11 +715,11 @@ void Player::step(double delta_d) {
 	locked_ = false;
 	// Walking or running: no auto-aim, so the view (and the way he walks) stays his own.
 	if (!auto_aim_ || autopilot || is_moving()) {
-		target_robot_ = target_tank_ = -1;
+		target_robot_ = target_tank_ = target_flyer_ = -1;
 	} else {
 		bool next = in->is_action_just_pressed("next_target");
 		if (!target_alive()) {
-			target_robot_ = target_tank_ = -1;
+			target_robot_ = target_tank_ = target_flyer_ = -1;
 			scan_timer_ = 0;
 		}
 		scan_timer_ -= delta;
@@ -1190,6 +1213,8 @@ void Player::build_body() {
 	body_->add_child(man);
 	body_sk_ = humans::skeleton(man);
 	body_anim_ = humans::add_animator(man);
+	// A plate carrier and belt over the snow suit, in white canvas like the suit.
+	attach_vest(body_sk_, Materials::pbr_local("cloth", 9.0f, Color(0.88f, 0.9f, 0.92f), 0.95f));
 	if (body_sk_) {
 		for (int i = 0; i < body_sk_->get_child_count(); i++) {
 			if (MeshInstance3D *mi = Object::cast_to<MeshInstance3D>(body_sk_->get_child(i))) mi->set_extra_cull_margin(2.0f);
@@ -1339,14 +1364,84 @@ bool Player::target_alive() const {
 	const auto &tanks = game_->tanks().list();
 	if (target_robot_ >= 0) return target_robot_ < int(robots.size()) && robots[target_robot_]->alive();
 	if (target_tank_ >= 0) return target_tank_ < int(tanks.size()) && tanks[target_tank_].alive();
+	Vector3 p;
+	if (target_flyer_ >= 0) return game_->flyers().attacking_drone(target_flyer_, p);
 	return false;
+}
+
+// Picks the target. Soldiers, robots and tanks are chosen exactly as they always were
+// (scan_ground_targets). On top of that, a drone that is attacking the sniper is snapped
+// onto, unless the enemy already chosen is itself shooting at him: an attacking drone
+// beats a soldier who is not firing, never one who is. Tab moves between them.
+void Player::scan_targets(bool skip_current) {
+	const int prev_drone = target_flyer_;
+	const bool was_drone = prev_drone >= 0;
+	const bool had_prev = target_has_prev_;
+	const int prev_robot = target_robot_, prev_tank = target_tank_;
+	target_flyer_ = -1;
+	// Tab on a drone: back to the ground enemies, picked fresh.
+	scan_ground_targets(skip_current && !was_drone);
+	const bool ground = target_robot_ >= 0 || target_tank_ >= 0;
+	int drone = pick_drone(skip_current ? -1 : prev_drone, skip_current ? prev_drone : -1);
+	if (drone < 0) return;
+	bool take = false;
+	if (skip_current) {
+		// Tab on a soldier with no other ground enemy to go to: the drone is next.
+		// Tab on a drone with no ground enemy in sight: the next drone.
+		take = was_drone ? !ground : (!ground || (target_robot_ == prev_robot && target_tank_ == prev_tank));
+	} else if (!ground) {
+		take = true;
+	} else {
+		bool shooting = false;
+		if (target_robot_ >= 0) shooting = game_->ai().robots()[target_robot_]->since_fired < 6.0f;
+		if (target_tank_ >= 0) shooting = game_->tanks().list()[target_tank_].since_shot < 8.0f;
+		take = !shooting;
+	}
+	if (!take) return;
+	target_robot_ = target_tank_ = -1;
+	target_flyer_ = drone;
+	target_has_prev_ = drone == prev_drone && had_prev;
+}
+
+// The attacking drone to lay on: in range, nothing solid (or a civilian) in the way,
+// closest and nearest the crosshair first. `prefer` (the current one) is kept unless
+// another is clearly more urgent; `skip` is left out (Tab).
+int Player::pick_drone(int prefer, int skip) const {
+	const Flyers &fl = game_->flyers();
+	const Vector3 eye = eye_position();
+	const Vector3 fwd = -head_->get_global_transform().basis.get_column(2);
+	const float range = weapon_ == Weapon::Rifle ? 220.0f : 160.0f;
+	struct Cand { int i; float score; Vector3 p; };
+	std::vector<Cand> cands;
+	for (int i = 0; i < fl.size(); i++) {
+		Vector3 p;
+		if (i == skip || !fl.attacking_drone(i, p)) continue;
+		Vector3 d = p - eye;
+		float dist = d.length();
+		if (dist > range || dist < 0.8f) continue;
+		float angle = std::acos(std::clamp(fwd.dot(d / dist), -1.0f, 1.0f));
+		float score = dist + angle * 70.0f - (i == prefer ? 60.0f : 0.0f);
+		cands.push_back({ i, score, p });
+	}
+	if (cands.empty()) return -1;
+	std::sort(cands.begin(), cands.end(), [](const Cand &a, const Cand &b) { return a.score < b.score; });
+	PhysicsDirectSpaceState3D *space = get_world_3d()->get_direct_space_state();
+	TypedArray<RID> exclude;
+	exclude.push_back(get_rid());
+	int checked = 0;
+	for (const Cand &c : cands) {
+		if (++checked > 4) break;
+		Ref<PhysicsRayQueryParameters3D> q = PhysicsRayQueryParameters3D::create(eye, c.p, LAYER_WORLD | LAYER_CIVILIAN, exclude);
+		if (space->intersect_ray(q).is_empty()) return c.i;
+	}
+	return -1;
 }
 
 // Picks the enemy to lay on: in sight from the eye with nothing (no wall, no civilian)
 // in the way. Enemies that can see the sniper come first, then the closest and those
 // nearest the crosshair; the current target is kept unless something more dangerous
 // shows up. `skip_current` (Tab) moves on to the next one.
-void Player::scan_targets(bool skip_current) {
+void Player::scan_ground_targets(bool skip_current) {
 	const auto &robots = game_->ai().robots();
 	const auto &tanks = game_->tanks().list();
 	const Vector3 eye = eye_position();
@@ -1447,6 +1542,13 @@ bool Player::refresh_target(float delta) {
 	} else if (target_tank_ >= 0) {
 		p = tank_point(game_->tanks().list()[target_tank_]);
 		target_label_ = vformat(U("TANK · %d m"), int(std::round((p - eye_position()).length())));
+	} else if (target_flyer_ >= 0) {
+		const char *name = "DRONE";
+		if (!game_->flyers().attacking_drone(target_flyer_, p, &name)) {
+			target_has_prev_ = false;
+			return false;
+		}
+		target_label_ = vformat(U("%s · %d m"), name, int(std::round((p - eye_position()).length())));
 	} else {
 		target_has_prev_ = false;
 		return false;
@@ -1454,7 +1556,8 @@ bool Player::refresh_target(float delta) {
 	const bool same = target_has_prev_;
 	if (target_has_prev_ && delta > 0) {
 		Vector3 v = (p - target_prev_) / delta;
-		if (v.length() > 30.0f) v = Vector3();   // a jump (teleport, crouch): ignore
+		// A jump (teleport, crouch): ignore. A diving drone really is that fast.
+		if (v.length() > (target_flyer_ >= 0 ? 60.0f : 30.0f)) v = Vector3();
 		target_vel_ = target_vel_.lerp(v, std::min(1.0f, delta * 6.0f));
 	} else {
 		target_vel_ = Vector3();

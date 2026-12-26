@@ -1,7 +1,9 @@
 #include "actors.h"
+#include "props.h"
 
 #include "humans.h"
 #include "materials.h"
+#include "player.h"
 
 #include <godot_cpp/classes/box_mesh.hpp>
 #include <godot_cpp/classes/capsule_mesh.hpp>
@@ -29,6 +31,9 @@ struct MeshCache {
 	Ref<CapsuleMesh> dog_body, dog_leg, dog_tail;
 	Ref<BoxMesh> dog_head, dog_snout, dog_ear;
 	Ref<SphereMesh> dog_nose;
+	// Built once, each merged into one mesh (a surface per material): the soldiers'
+	// helmet, plate carrier, belt and rucksack, and the carbine everyone carries.
+	Ref<Mesh> soldier_helmet, soldier_vest, soldier_belt, soldier_pack, carbine;
 	bool ready = false;
 };
 
@@ -107,6 +112,104 @@ MeshCache &meshes() {
 	return m;
 }
 
+// Kit for the soldiers and the enemy carbine, built from simple shapes in body space
+// around the bone they hang on, then merged. Cloth parts use the Poly Haven weave.
+MeshInstance3D *kit_part(Node3D *root, const Ref<Mesh> &mesh, const Ref<Material> &mat, const Vector3 &pos, const Vector3 &scale = Vector3(1, 1, 1), const Vector3 &rot = Vector3()) {
+	MeshInstance3D *mi = memnew(MeshInstance3D);
+	mi->set_mesh(mesh);
+	mi->set_material_override(mat);
+	mi->set_position(pos);
+	mi->set_rotation(rot);
+	mi->set_scale(scale);
+	root->add_child(mi);
+	return mi;
+}
+
+Ref<Mesh> merged(Node3D *root) {
+	Ref<Mesh> m = props::merge(root);
+	memdelete(root);
+	return m;
+}
+
+Ref<Material> canvas() { return Materials::pbr_local("cloth", 9.0f, Color(0.4f, 0.38f, 0.27f), 0.95f); }
+
+Ref<Mesh> build_helmet() {
+	// A combat helmet with a cloth cover: dome, flared rim, side rails and a front mount.
+	Node3D *r = memnew(Node3D);
+	Ref<Material> cover = Materials::pbr_local("cloth", 11.0f, Color(0.36f, 0.4f, 0.26f), 0.92f);
+	Ref<Material> dark = Materials::metal(Color(0.08f, 0.08f, 0.08f));
+	Ref<SphereMesh> dome;
+	dome.instantiate();
+	dome->set_radius(0.158f);
+	dome->set_height(0.316f);
+	dome->set_is_hemisphere(true);
+	dome->set_radial_segments(20);
+	dome->set_rings(8);
+	kit_part(r, dome, cover, Vector3(0, 0, 0), Vector3(1.0f, 0.84f, 1.1f));
+	Ref<CylinderMesh> rim;
+	rim.instantiate();
+	rim->set_top_radius(0.157f);
+	rim->set_bottom_radius(0.17f);
+	rim->set_height(0.026f);
+	rim->set_radial_segments(20);
+	rim->set_rings(1);
+	kit_part(r, rim, cover, Vector3(0, -0.006f, 0), Vector3(1.0f, 1.0f, 1.1f));
+	Ref<BoxMesh> rail = box(Vector3(0.014f, 0.028f, 0.13f));
+	kit_part(r, rail, dark, Vector3(0.158f, 0.035f, 0));
+	kit_part(r, rail, dark, Vector3(-0.158f, 0.035f, 0));
+	kit_part(r, box(Vector3(0.05f, 0.05f, 0.02f)), dark, Vector3(0, 0.085f, 0.16f), Vector3(1, 1, 1), Vector3(-0.45f, 0, 0));
+	kit_part(r, box(Vector3(0.24f, 0.012f, 0.012f)), dark, Vector3(0, 0.025f, -0.17f));   // band at the back
+	return merged(r);
+}
+
+Ref<Mesh> build_vest() {
+	// Plate carrier: front and back plates, cummerbund, shoulder straps, three magazine
+	// pouches, a pouch and radio on the sides with a whip antenna.
+	Node3D *r = memnew(Node3D);
+	Ref<Material> cloth = canvas();
+	Ref<Material> dark = Materials::metal(Color(0.07f, 0.07f, 0.07f));
+	kit_part(r, box(Vector3(0.36f, 0.3f, 0.055f)), cloth, Vector3(0, 1.3f, 0.145f));
+	kit_part(r, box(Vector3(0.34f, 0.34f, 0.055f)), cloth, Vector3(0, 1.3f, -0.145f));
+	for (int sx = -1; sx <= 1; sx += 2) {
+		kit_part(r, box(Vector3(0.05f, 0.17f, 0.26f)), cloth, Vector3(sx * 0.18f, 1.22f, 0));
+		kit_part(r, box(Vector3(0.075f, 0.035f, 0.32f)), cloth, Vector3(sx * 0.11f, 1.475f, 0));
+	}
+	Ref<BoxMesh> pouch = box(Vector3(0.078f, 0.12f, 0.05f));
+	for (int i = -1; i <= 1; i++) {
+		kit_part(r, pouch, cloth, Vector3(i * 0.095f, 1.22f, 0.195f));
+		kit_part(r, box(Vector3(0.082f, 0.02f, 0.056f)), cloth, Vector3(i * 0.095f, 1.285f, 0.195f));   // flap
+	}
+	kit_part(r, box(Vector3(0.22f, 0.07f, 0.03f)), cloth, Vector3(0, 1.39f, 0.185f));   // admin pouch
+	kit_part(r, box(Vector3(0.07f, 0.13f, 0.08f)), cloth, Vector3(0.215f, 1.22f, -0.06f));
+	kit_part(r, box(Vector3(0.06f, 0.15f, 0.05f)), dark, Vector3(-0.21f, 1.25f, -0.1f));  // radio
+	Ref<CylinderMesh> whip;
+	whip.instantiate();
+	whip->set_top_radius(0.003f);
+	whip->set_bottom_radius(0.006f);
+	whip->set_height(0.42f);
+	whip->set_radial_segments(4);
+	whip->set_rings(1);
+	kit_part(r, whip, dark, Vector3(-0.22f, 1.52f, -0.11f), Vector3(1, 1, 1), Vector3(0.12f, 0, 0));
+	return merged(r);
+}
+
+Ref<Mesh> build_belt() {
+	Node3D *r = memnew(Node3D);
+	Ref<Material> cloth = canvas();
+	kit_part(r, box(Vector3(0.39f, 0.065f, 0.29f)), cloth, Vector3(0, 0.98f, 0));
+	kit_part(r, box(Vector3(0.08f, 0.1f, 0.06f)), cloth, Vector3(0.19f, 0.93f, 0.06f));
+	kit_part(r, box(Vector3(0.08f, 0.1f, 0.06f)), cloth, Vector3(-0.19f, 0.93f, 0.06f));
+	kit_part(r, box(Vector3(0.14f, 0.09f, 0.06f)), cloth, Vector3(0, 0.95f, -0.16f));   // dump pouch
+	return merged(r);
+}
+
+Ref<Mesh> build_carbine() {
+	Node3D *g = build_gun_mesh(Gun::Carbine, false);
+	Ref<Mesh> m = props::merge(g);
+	memdelete(g);
+	return m;
+}
+
 MeshInstance3D *mesh(const Ref<Mesh> &mesh, const Ref<Material> &mat) {
 	MeshInstance3D *mi = memnew(MeshInstance3D);
 	mi->set_mesh(mesh);
@@ -165,10 +268,22 @@ Outfit civilian_outfit(Rng &rng, bool female, bool child) {
 
 } // namespace
 
+void attach_vest(Skeleton3D *sk, const Ref<Material> &cloth) {
+	MeshCache &m = meshes();
+	if (!sk) return;
+	if (m.soldier_vest.is_null()) m.soldier_vest = build_vest();
+	if (m.soldier_belt.is_null()) m.soldier_belt = build_belt();
+	MeshInstance3D *vest = mesh(m.soldier_vest, cloth);
+	humans::attach(sk, "spine_03", vest, Transform3D());
+	MeshInstance3D *belt = mesh(m.soldier_belt, cloth);
+	humans::attach(sk, "pelvis", belt, Transform3D());
+}
+
 void actors_clear_cache() {
 	MeshCache &m = meshes();
 	m = MeshCache();
 	humans::clear();
+	props::clear();
 }
 
 // ---------------------------------------------------------------------------
@@ -208,6 +323,10 @@ void Robot::setup(int p_squad, const Vector3 &p_spawn, uint64_t seed, EnemyKind 
 		// Fatigues, gloves, boots, and a balaclava: soldiers' faces are covered too.
 		Outfit o;
 		o.camo = true;
+		// Woodland camouflage: olive, brown and near-black blotches.
+		o.camo_a = Color(0.3f, 0.32f, 0.2f);
+		o.camo_b = Color(0.3f, 0.25f, 0.17f);
+		o.camo_c = Color(0.1f, 0.1f, 0.08f);
 		o.shirt = Color(0.3f, 0.32f, 0.22f);
 		o.pants = Color(0.3f, 0.32f, 0.22f);
 		o.shoes = Color(0.12f, 0.1f, 0.08f);
@@ -251,11 +370,29 @@ void Robot::setup(int p_squad, const Vector3 &p_spawn, uint64_t seed, EnemyKind 
 		return mi;
 	};
 	if (is_soldier()) {
-		// Helmet, plate carrier and a pouch belt.
-		at("Head", m.helmet, plate, Vector3(0, 1.655f, -0.015f), Basis().scaled(Vector3(0.88f, 0.62f, 0.95f)));
-		at("spine_03", m.plate_chest, plate, Vector3(0, 1.3f, 0.1f), Basis().scaled(Vector3(0.85f, 1.05f, 1.0f)));
-		at("spine_03", m.plate_chest, plate, Vector3(0, 1.3f, -0.12f), Basis().scaled(Vector3(0.8f, 1.0f, 1.0f)));
-		at("pelvis", m.plate_pelvis, plate, Vector3(0, 0.98f, 0), Basis().scaled(Vector3(0.95f, 0.5f, 0.85f)));
+		// Helmet, plate carrier, a pouch belt and a rucksack.
+		if (m.soldier_helmet.is_null()) {
+			m.soldier_helmet = build_helmet();
+			m.soldier_vest = build_vest();
+			m.soldier_belt = build_belt();
+			m.soldier_pack = props::rucksack();
+		}
+		auto kit = [&](const char *bone, const Ref<Mesh> &mm, const Transform3D &xf, const Ref<Material> &mat = Ref<Material>()) {
+			MeshInstance3D *mi = memnew(MeshInstance3D);
+			mi->set_mesh(mm);
+			if (mat.is_valid()) mi->set_material_override(mat);
+			humans::attach(sk, bone, mi, xf);
+			return mi;
+		};
+		kit("Head", m.soldier_helmet, Transform3D(Basis().scaled(Vector3(0.95f, 0.95f, 0.95f)), Vector3(0, 1.64f, -0.012f)));
+		kit("spine_03", m.soldier_vest, Transform3D());
+		kit("pelvis", m.soldier_belt, Transform3D());
+		if (m.soldier_pack.is_valid()) {
+			// The MakeHuman rucksack: back panel at its origin, straps towards +Z.
+			MeshInstance3D *pack = kit("spine_03", m.soldier_pack, Transform3D(Basis().scaled(Vector3(0.82f, 0.8f, 0.82f)), Vector3(0, 1.27f, -0.38f)),
+					Materials::pbr_local("cloth", 9.0f, Color(0.3f, 0.32f, 0.22f), 0.95f));
+			pack->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_ON);
+		}
 	} else {
 		// Head: armoured helmet and visor.
 		at("Head", m.helmet, plate, Vector3(0, 1.69f, 0.0f), Basis().scaled(Vector3(1.0f, 1.0f, 1.12f)));
@@ -275,9 +412,18 @@ void Robot::setup(int p_squad, const Vector3 &p_spawn, uint64_t seed, EnemyKind 
 		at("calf_l", m.plate_shin, plate, Vector3(0.11f, 0.3f, 0.06f));
 		at("calf_r", m.plate_shin, plate, Vector3(-0.11f, 0.3f, 0.06f));
 	}
-	// Carbine in the right hand, along the arm (forward once the arms come up to aim).
-	gun_parts_.push_back(at("hand_r", m.gun, dark, Vector3(-0.86f, 1.40f, 0.0f)));
-	gun_parts_.push_back(at("hand_r", m.gun_mag, dark, Vector3(-0.8f, 1.31f, 0.0f)));
+	// Carbine in the right hand, along the arm (forward once the arms come up to aim):
+	// the same model the sniper picks up, its muzzle (-Z) turned out along the arm (-X).
+	if (m.carbine.is_null()) m.carbine = build_carbine();
+	if (m.carbine.is_valid() && m.carbine->get_surface_count() > 0) {
+		MeshInstance3D *gun = memnew(MeshInstance3D);
+		gun->set_mesh(m.carbine);
+		humans::attach(sk, "hand_r", gun, Transform3D(Basis(Vector3(0, 1, 0), 1.5708f).scaled(Vector3(0.74f, 0.74f, 0.74f)), Vector3(-0.8f, 1.4f, 0.0f)));
+		gun_parts_.push_back(gun);
+	} else {
+		gun_parts_.push_back(at("hand_r", m.gun, dark, Vector3(-0.86f, 1.40f, 0.0f)));
+		gun_parts_.push_back(at("hand_r", m.gun_mag, dark, Vector3(-0.8f, 1.31f, 0.0f)));
+	}
 
 	anim_ = humans::add_animator(body);
 	apply_mood();

@@ -4,6 +4,8 @@
 
 #include "common.h"
 
+#include <godot_cpp/classes/material.hpp>
+#include <godot_cpp/classes/skeleton3d.hpp>
 #include <godot_cpp/classes/collision_shape3d.hpp>
 #include <godot_cpp/classes/animation_player.hpp>
 #include <godot_cpp/classes/character_body3d.hpp>
@@ -162,5 +164,8 @@ private:
 };
 
 void actors_clear_cache();
+// The soldiers' plate carrier and pouch belt, hung on a body's skeleton, all in
+// `cloth` (the sniper wears them in snow white).
+void attach_vest(godot::Skeleton3D *sk, const godot::Ref<godot::Material> &cloth);
 
 } // namespace zama

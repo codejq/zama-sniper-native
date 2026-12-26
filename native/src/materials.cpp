@@ -113,6 +113,15 @@ Ref<StandardMaterial3D> Materials::pbr(const char *base, float uv_scale, const C
 	return m;
 }
 
+Ref<StandardMaterial3D> Materials::pbr_local(const char *base, float uv_scale, const Color &tint, float roughness, float metallic) {
+	std::string k = key("pbr_local", tint, uv_scale, roughness + metallic * 10, base);
+	if (auto m = cached<StandardMaterial3D>(k); m.is_valid()) return m;
+	Ref<StandardMaterial3D> m = pbr(base, uv_scale, tint, roughness, metallic, true)->duplicate();
+	m->set_flag(BaseMaterial3D::FLAG_UV1_USE_WORLD_TRIPLANAR, false);
+	cache()[k] = m;
+	return m;
+}
+
 Ref<Material> Materials::terrain(bool detail) {
 	std::string k = key("terrain", Color(), detail ? 1 : 0, float(Levels::current_index()));
 	if (auto m = cached<Material>(k); m.is_valid()) return m;

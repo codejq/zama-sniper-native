@@ -537,6 +537,7 @@ void ZamaGame::_ready() {
 		const PackedStringArray args = OS::get_singleton()->get_cmdline_user_args();
 		if (args.has("--sky-attack")) flyers_.gather(player_->eye_position(), Vector3(-std::sin(player_->yaw()), 0, -std::cos(player_->yaw())), true);
 		if (args.has("--sky-shoot")) sky_test_shots_ = 6;
+		if (args.has("--drone-aim-test")) drone_aim_test_ = true;   // placed once the player has spawned
 		if (args.has("--sky-test")) flyers_.gather(player_->eye_position(), Vector3(-std::sin(player_->yaw()), 0, -std::cos(player_->yaw())));
 		if (args.has("--face-view")) player_->debug_face_view();
 	}
@@ -563,6 +564,45 @@ void ZamaGame::_ready() {
 		if (OS::get_singleton()->get_cmdline_user_args().has("--kill-tank")) {
 			Tank &t = const_cast<Tank &>(tanks_.list()[0]);
 			tanks_.damage(t, 1000.0f, player_->get_global_position());
+		}
+	}
+	{
+		// Debug: --look-cam=vehicle[:N] or --look-cam=soldier puts a camera beside the
+		// mission's vehicle N or the nearest soldier, looking at it (for checking models).
+		String look;
+		for (const String &a : OS::get_singleton()->get_cmdline_user_args()) if (a.begins_with("--look-cam=")) look = a.get_slice("=", 1);
+		Node3D *subject = nullptr;
+		Vector3 eye, at;
+		if (look.begins_with("vehicle")) {
+			int n = look.contains(":") ? int(look.get_slice(":", 1).to_int()) : 0;
+			if (n >= 0 && n < int(vehicles_.list().size())) subject = vehicles_.list()[n].body;
+			eye = Vector3(4.2f, 2.0f, 4.6f);
+			at = Vector3(0, 1.0f, 0);
+		} else if (look.begins_with("flyer")) {
+			// With --sky-test: flyer N (0 red bird, 1 crow ... 5-9 drones), from the front left.
+			int n = look.contains(":") ? int(look.get_slice(":", 1).to_int()) : 0;
+			subject = flyers_.node(n);
+			float k = flyer_spec(flyers_.kind(n)).span;
+			eye = Vector3(-0.9f, 0.55f, -1.2f) * k;
+			at = Vector3();
+		} else if (look == "soldier") {
+			float best = 1e9f;
+			for (Robot *r : ai_.robots()) {
+				float d = r->get_global_position().distance_to(player_->get_global_position());
+				if (r->is_soldier() && d < best) {
+					best = d;
+					subject = r;
+				}
+			}
+			eye = Vector3(1.3f, 1.65f, 1.9f);
+			at = Vector3(0, 1.15f, 0);
+		}
+		if (subject) {
+			Camera3D *cam = memnew(Camera3D);
+			subject->add_child(cam);
+			cam->set_transform(Transform3D(Basis::looking_at(at - eye, Vector3(0, 1, 0)), eye));
+			cam->set_fov(50.0f);
+			cam->make_current();
 		}
 	}
 	if (!vm_cam_.is_empty()) {
@@ -691,6 +731,23 @@ void ZamaGame::_physics_process(double delta) {
 		}
 		if (best && spawn_robot_) player_->face(best->chest());
 		player_->debug_fire();
+	}
+
+	// Test (--drone-aim-test): auto-aim should turn onto the attacking drone and the
+	// shots it lays should bring it down. Logs the target twice a second.
+	if (drone_aim_test_ && !drone_aim_placed_ && run_time_ > 0.3f) {
+		drone_aim_placed_ = true;
+		flyers_.debug_attacker(player_->eye_position(), Vector3(-std::sin(player_->yaw()), 0, -std::cos(player_->yaw())));
+	}
+	if (drone_aim_test_ && run_time_ > 1.0f && run_time_ < 14.0f) {
+		if (run_time_ >= drone_aim_log_) {
+			drone_aim_log_ = run_time_ + 0.5f;
+			UtilityFunctions::print(vformat("Drone aim test: t %.1f target %d locked %d label '%s' drones down %d", run_time_, int(player_->has_target()), int(player_->on_target()), player_->target_label(), flyers_.drones_down()));
+		}
+		if (player_->on_target() && run_time_ >= drone_aim_fired_ && run_time_ > 3.0f && flyers_.drones_down() == 0) {
+			drone_aim_fired_ = run_time_ + 1.2f;
+			player_->debug_fire();
+		}
 	}
 
 	// Test (--sky-shoot): five rifle shots and a missile at the nearest bird or drone.

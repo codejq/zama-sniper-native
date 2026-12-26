@@ -1,11 +1,13 @@
 #include "world.h"
 
 #include "materials.h"
+#include "props.h"
 
 #include <godot_cpp/classes/array_mesh.hpp>
 #include <godot_cpp/classes/box_shape3d.hpp>
 #include <godot_cpp/classes/collision_shape3d.hpp>
 #include <godot_cpp/classes/cylinder_shape3d.hpp>
+#include <godot_cpp/classes/fast_noise_lite.hpp>
 #include <godot_cpp/classes/height_map_shape3d.hpp>
 #include <godot_cpp/classes/mesh_instance3d.hpp>
 #include <godot_cpp/classes/multi_mesh_instance3d.hpp>
@@ -116,6 +118,43 @@ void put_xf(PackedFloat32Array &buf, int i, const Transform3D &t) {
 		w[r * 4 + 2] = t.basis.rows[r].z;
 		w[r * 4 + 3] = t.origin[r];
 	}
+}
+
+// A boulder: a sphere pushed in and out by layered noise, ridged a little and with a
+// flattened underside so it sits in the ground. Mapped by world position (triplanar),
+// so it needs no UVs; the seam vertices are welded for smooth shading.
+Ref<Mesh> make_rock_mesh(uint64_t seed, const Ref<Material> &mat) {
+	Ref<SphereMesh> base;
+	base.instantiate();
+	base->set_radius(0.9f);
+	base->set_height(1.2f);
+	base->set_radial_segments(16);
+	base->set_rings(10);
+	Array a = base->get_mesh_arrays();
+	PackedVector3Array v = a[Mesh::ARRAY_VERTEX];
+	PackedInt32Array idx = a[Mesh::ARRAY_INDEX];
+	Ref<FastNoiseLite> noise;
+	noise.instantiate();
+	noise->set_seed(int(seed & 0x7fffffff));
+	noise->set_frequency(0.9f);
+	noise->set_fractal_octaves(3);
+	for (int i = 0; i < v.size(); i++) {
+		Vector3 p = v[i];
+		Vector3 dir = p.length() > 0.001f ? p.normalized() : Vector3(0, 1, 0);
+		float n = noise->get_noise_3dv(p * 1.7f);
+		float ridge = 1.0f - std::abs(noise->get_noise_3dv(p * 3.1f + Vector3(9, 4, 2)));
+		p += dir * (n * 0.26f + (ridge - 0.6f) * 0.08f);
+		if (p.y < -0.22f) p.y = -0.22f + (p.y + 0.22f) * 0.25f;
+		v.set(i, p);
+	}
+	Ref<SurfaceTool> st;
+	st.instantiate();
+	st->begin(Mesh::PRIMITIVE_TRIANGLES);
+	for (int i = 0; i < idx.size(); i++) st->add_vertex(v[idx[i]]);
+	st->index();
+	st->generate_normals();
+	st->set_material(mat);
+	return st->commit();
 }
 
 Ref<MultiMesh> new_multimesh(const Ref<Mesh> &mesh) {
@@ -317,6 +356,7 @@ void World::build(Node3D *parent) {
 	build_terrain(parent);
 	build_water(parent);
 	build_village(parent);
+	build_props(parent);
 	build_trees_and_rocks(parent);
 	build_traps(parent);
 	build_grass(parent);
@@ -421,6 +461,52 @@ void World::build_water(Node3D *parent) {
 		MeshInstance3D *mi = mesh_node(parent, vformat("Lake_%d", int(i)), plane, Materials::water(lava_));
 		mi->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
 		mi->set_position(Vector3(lakes_[i].center.x, WATER_LEVEL, lakes_[i].center.z));
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Props by the houses: crates, steel drums, jerry cans, ammunition boxes and old tyres
+// (Poly Haven models) along the outside walls. One MultiMesh per kind for the whole
+// village; no collision, so nothing about movement, cover or line of sight changes.
+// Their own random stream, so the rest of the world is laid out exactly as before.
+// ---------------------------------------------------------------------------
+void World::build_props(Node3D *parent) {
+	if (houses_.empty()) return;
+	Rng rng(seed_ ^ 0x9A0B5ull);
+	std::vector<Transform3D> xfs[int(Prop::COUNT)];
+	auto place = [&](const House &h, Prop p, const Vector3 &local, float turn, float tilt = 0.0f, float scale = 1.0f) {
+		Basis hb(Vector3(0, 1, 0), h.yaw);
+		Vector3 at = h.center + hb.xform(local);
+		Vector3 g = ground(at.x, at.z);
+		Basis b = Basis(Vector3(0, 1, 0), h.yaw + turn) * Basis(Vector3(1, 0, 0), tilt);
+		xfs[int(p)].push_back(Transform3D(b.scaled(Vector3(scale, scale, scale)), g + Vector3(0, local.y - 0.03f, 0)));
+	};
+	for (const House &h : houses_) {
+		float side = rng.chance(0.5f) ? 1.0f : -1.0f;
+		// A crate or two against one side wall, ammunition boxes on top.
+		place(h, Prop::Crate, Vector3(side * 4.75f, 0, rng.range(-2.0f, 1.0f)), 1.5708f + rng.range(-0.08f, 0.08f));
+		if (rng.chance(0.5f)) place(h, Prop::AmmoBox, Vector3(side * 4.75f, 0.0f, rng.range(1.6f, 2.4f)), rng.range(0.0f, 6.28f), 0.0f, 1.6f);
+		// Steel drums by the other wall.
+		int drums = rng.range_i(1, 3);
+		for (int i = 0; i < drums; i++) place(h, Prop::Barrel, Vector3(-side * 4.85f, 0, -2.5f + i * 0.68f), rng.range(0.0f, 6.28f));
+		// A jerry can by the door and an old tyre at the back.
+		place(h, Prop::Jerrycan, Vector3(side * rng.range(1.9f, 2.6f), 0, 4.75f), rng.range(-0.4f, 0.4f));
+		if (rng.chance(0.6f)) place(h, Prop::Tyre, Vector3(rng.range(-2.5f, 2.5f), 0.33f, -4.75f), rng.range(-0.3f, 0.3f), 0.2f, 1.1f);
+	}
+	Node3D *root = memnew(Node3D);
+	root->set_name("Props");
+	parent->add_child(root);
+	for (int p = 0; p < int(Prop::COUNT); p++) {
+		Ref<Mesh> mesh = props::mesh(Prop(p));
+		if (mesh.is_null() || xfs[p].empty()) continue;
+		Ref<MultiMesh> mm = new_multimesh(mesh);
+		fill_multimesh(mm, xfs[p]);
+		MultiMeshInstance3D *mmi = memnew(MultiMeshInstance3D);
+		mmi->set_name(vformat("Props_%d", p));
+		mmi->set_multimesh(mm);
+		mmi->set_visibility_range_end(std::min(160.0f, q_.tree_distance));
+		if (!q_.shadows) mmi->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+		root->add_child(mmi);
 	}
 }
 
@@ -573,13 +659,7 @@ void World::build_trees_and_rocks(Node3D *parent) {
 	for (int i = 0; i < BROAD_VARIANTS; i++) variants_.push_back(make_broadleaf(seed_ * 57 + i + 1, style_));
 	const int V = int(variants_.size());
 
-	Ref<SphereMesh> rock;
-	rock.instantiate();
-	rock->set_radius(0.9f);
-	rock->set_height(1.2f);
-	rock->set_radial_segments(10);
-	rock->set_rings(6);
-	rock->set_material(Materials::pbr("ground_rock", 0.5f, Color(0.9f, 0.9f, 0.88f) * style_.rock_tint, 0.9f, 0.0f, true));
+	Ref<Mesh> rock = make_rock_mesh(seed_ * 131 + 7, Materials::pbr("ground_rock", 0.5f, Color(0.9f, 0.9f, 0.88f) * style_.rock_tint, 0.9f, 0.0f, true));
 
 	Ref<CylinderShape3D> trunk_shape;
 	trunk_shape.instantiate();

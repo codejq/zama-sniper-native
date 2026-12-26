@@ -255,6 +255,8 @@ Put these after `--`, for example `tools\run.cmd -- --quality=low --seed=7`.
 | `--vehicle=N` | With `--at-vehicle`: start in vehicle N of the mission. |
 | `--drive-test` | Drive the vehicle by itself (throttle, turns, handbrake) for checking how it handles. |
 | `--sky-test` | Line every kind of bird and drone up ahead, hovering (for checking how they look). `--sky-attack` does the same but lets them attack. |
+| `--look-cam=vehicle[:N]`, `--look-cam=soldier`, `--look-cam=flyer:N` | A camera beside the mission's vehicle N (default 0), the nearest soldier or (with `--sky-test`) bird or drone N (0 red bird, 1 crow, 2 hawk, 3 eagle, 4 vulture, 5 to 9 drones), looking at it (for checking models). |
+| `--drone-aim-test` | One gun drone attacks from off to the side: auto-aim should turn onto it and the shots it lays should bring it down (the log prints the target twice a second). Add `--spawn=soldier` to check it next to a soldier. |
 | `--sky-shoot` | Shoot the nearest bird or drone five times with the rifle and once with a missile, printing the score (for testing hits). |
 | `--face-view` | Start in the face view. |
 | `--loading-shot` | With `--menu`: put the loading screen up and keep it there (for screenshots). |

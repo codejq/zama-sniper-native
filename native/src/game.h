@@ -260,6 +260,8 @@ private:
 	bool cli_menu_ = false, at_vehicle_ = false, seed_set_ = false;
 	int sky_test_shots_ = 0;   // --sky-shoot
 	bool sky_test_report_ = false, sky_test_aimed_ = false;
+	bool drone_aim_test_ = false, drone_aim_placed_ = false;   // --drone-aim-test
+	float drone_aim_log_ = 0, drone_aim_fired_ = 0;
 	bool give_carbine_ = false;   // debug: start with the carbine in hand   // debug: fire one shot at this time (seconds)
 };
 

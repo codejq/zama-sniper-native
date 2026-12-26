@@ -11,6 +11,11 @@ render_mode blend_mix, cull_back, diffuse_burley, specular_schlick_ggx;
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic;
 uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap_anisotropic;
 uniform bool has_normal = false;
+// Woven cloth (Poly Haven "rough_linen"): the weave on every clothed part.
+uniform sampler2D cloth_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D cloth_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform bool has_cloth = false;
+uniform float cloth_scale = 9.0;
 uniform vec3 shirt : source_color = vec3(0.4);
 uniform vec3 pants : source_color = vec3(0.2);
 uniform vec3 shoes : source_color = vec3(0.1);
@@ -112,16 +117,32 @@ void fragment() {
 		col = hair * (0.75 + 0.5 * strands);
 	}
 	if (camo_on && (part == 1 || part == 2)) {
-		float n = noise3(r * 12.0) * 0.6 + noise3(r * 27.0) * 0.4;
-		col = n < 0.42 ? camo_a : (n < 0.6 ? camo_b : camo_c);
+		// Woodland-style blotches: two warped layers with crisp edges, the dark one
+		// smaller and broken up, over the base colour.
+		vec3 w = r * 6.5 + vec3(noise3(r * 3.1), noise3(r * 3.1 + 7.3), noise3(r * 3.1 + 13.7)) * 1.6;
+		float big = noise3(w) * 0.7 + noise3(w * 2.3) * 0.3;
+		float small = noise3(w * 2.1 + 5.0) * 0.65 + noise3(w * 5.0) * 0.35;
+		col = camo_a;
+		if (big > 0.54) { col = camo_b; }
+		if (small > 0.6) { col = camo_c; }
 	}
 	bool clothed = part != 0;
-	ALBEDO = min(clothed ? col * shade : col, vec3(0.92));
+	float weave = 1.0;
+	if (has_cloth && clothed && part != 6) {
+		// The cloth's own light and dark threads, and soft folds round the joints.
+		weave = 0.65 + 0.35 * texture(cloth_albedo, UV * cloth_scale).r / 0.8;
+		float folds = noise3(r * vec3(7.0, 34.0, 7.0));
+		weave *= 0.9 + 0.16 * folds;
+	}
+	ALBEDO = min(clothed ? col * shade * weave : col, vec3(0.92));
 	ROUGHNESS = part == 6 ? 0.7 : (clothed ? 0.92 : 0.55);
 	SPECULAR = clothed ? 0.25 : 0.45;
-	if (has_normal) {
+	if (has_cloth && clothed && part != 6) {
+		// Fabric hides the sculpted muscle detail and shows its weave instead.
+		NORMAL_MAP = texture(cloth_normal, UV * cloth_scale).rgb;
+		NORMAL_MAP_DEPTH = 0.8;
+	} else if (has_normal) {
 		NORMAL_MAP = texture(normal_tex, UV).rgb;
-		// Fabric hides most of the sculpted muscle detail.
 		NORMAL_MAP_DEPTH = clothed ? 0.0 : 1.0;
 	}
 }

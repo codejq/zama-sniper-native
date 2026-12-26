@@ -83,6 +83,7 @@ private:
 	void build_terrain(godot::Node3D *parent);
 	void build_water(godot::Node3D *parent);
 	void build_village(godot::Node3D *parent);
+	void build_props(godot::Node3D *parent);   // crates, drums, jerry cans and tyres by the houses
 	void build_trees_and_rocks(godot::Node3D *parent);
 	void build_grass(godot::Node3D *parent);
 	void build_traps(godot::Node3D *parent);

@@ -1,4 +1,5 @@
 #include "humans.h"
+#include "materials.h"
 
 #include <godot_cpp/classes/animation.hpp>
 #include <godot_cpp/classes/array_mesh.hpp>
@@ -241,6 +242,12 @@ Ref<ShaderMaterial> dress(const Body &b, bool female, const Outfit &o, bool arms
 	m->set_shader_parameter("pants_end", o.long_pants ? 0.1f : 0.5f);
 	m->set_shader_parameter("body_scale", 1.81f / b.height);
 	m->set_shader_parameter("arms_only", arms_only);
+	// Woven cloth on the clothes (Poly Haven rough_linen); without it they stay plain.
+	Ref<Texture2D> cloth_a = Materials::texture("res://assets/textures/cloth_albedo.jpg");
+	Ref<Texture2D> cloth_n = Materials::texture("res://assets/textures/cloth_normal.jpg");
+	m->set_shader_parameter("cloth_albedo", cloth_a);
+	m->set_shader_parameter("cloth_normal", cloth_n);
+	m->set_shader_parameter("has_cloth", cloth_a.is_valid() && cloth_n.is_valid());
 	a.materials[key] = m;
 	return m;
 }

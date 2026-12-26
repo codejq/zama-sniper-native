@@ -1,4 +1,5 @@
 #include "vehicles.h"
+#include "props.h"
 
 #include "actors.h"
 #include "ai_director.h"
@@ -51,6 +52,10 @@ const float GRIP[3] = { 7.0f, 9.0f, 4.5f };
 
 Vector3 forward(float h) { return Vector3(std::sin(h), 0, std::cos(h)); }
 
+// Worn olive drab with scratches and rust (Poly Haven "green_metal_rust"), mapped
+// on the jeep's own axes so every panel of the box-built body gets the same scale.
+Ref<Material> jeep_paint() { return Materials::pbr_local("olive_paint", 0.45f, Color(1.0f, 1.0f, 0.95f), 0.7f, 0.25f); }
+
 // Top speed of a gear (the last gear reaches a little over the spec's top speed).
 float gear_top(VehicleKind k, int gear) {
 	const int i = std::clamp(int(k), 0, 2);
@@ -70,12 +75,58 @@ MeshInstance3D *part(Node3D *parent, const Vector3 &size, const Vector3 &at, con
 	return mi;
 }
 
+// A wheel: the Poly Haven tyre (when its files are there) round a painted steel rim
+// with a hub and wheel nuts; a plain cylinder otherwise.
 Node3D *wheel(Node3D *parent, float radius, float width, const Vector3 &at, const Ref<Material> &tyre, const Ref<Material> &hub) {
 	Node3D *pivot = memnew(Node3D);
 	pivot->set_position(at);
 	parent->add_child(pivot);
 	Node3D *spin = memnew(Node3D);
 	pivot->add_child(spin);
+	if (Node3D *t = props::make(Prop::Tyre)) {
+		// The model's axle is Z, radius 0.3 m, 0.165 m wide.
+		t->set_scale(Vector3(radius / 0.3f, radius / 0.3f, width / 0.165f));
+		t->set_rotation(Vector3(0, 1.5708f, 0));
+		spin->add_child(t);
+		Ref<CylinderMesh> rim;
+		rim.instantiate();
+		rim->set_top_radius(radius * 0.6f);
+		rim->set_bottom_radius(radius * 0.6f);
+		rim->set_height(width * 0.78f);
+		rim->set_radial_segments(16);
+		rim->set_rings(1);
+		MeshInstance3D *r = memnew(MeshInstance3D);
+		r->set_mesh(rim);
+		r->set_material_override(hub);
+		r->set_rotation(Vector3(0, 0, 1.5708f));
+		spin->add_child(r);
+		// Hub and five nuts on each face, so the spin can be seen.
+		Ref<CylinderMesh> cap;
+		cap.instantiate();
+		cap->set_top_radius(radius * 0.2f);
+		cap->set_bottom_radius(radius * 0.24f);
+		cap->set_height(width * 0.9f);
+		cap->set_radial_segments(10);
+		cap->set_rings(1);
+		Ref<Material> dark = Materials::metal(Color(0.12f, 0.12f, 0.12f));
+		MeshInstance3D *c = memnew(MeshInstance3D);
+		c->set_mesh(cap);
+		c->set_material_override(dark);
+		c->set_rotation(Vector3(0, 0, 1.5708f));
+		spin->add_child(c);
+		Ref<BoxMesh> nut;
+		nut.instantiate();
+		nut->set_size(Vector3(width * 0.86f, radius * 0.07f, radius * 0.07f));
+		for (int i = 0; i < 5; i++) {
+			float a = float(i) * 1.2566f;
+			MeshInstance3D *n = memnew(MeshInstance3D);
+			n->set_mesh(nut);
+			n->set_material_override(dark);
+			n->set_position(Vector3(0, std::sin(a) * radius * 0.36f, std::cos(a) * radius * 0.36f));
+			spin->add_child(n);
+		}
+		return pivot;
+	}
 	Ref<CylinderMesh> m;
 	m.instantiate();
 	m->set_top_radius(radius);
@@ -213,7 +264,7 @@ void Vehicles::build(Vehicle &v) {
 	Node3D *m = v.chassis, *wm = v.model;
 	switch (v.kind) {
 		case VehicleKind::Jeep: {
-			Ref<Material> paint = Materials::solid(Color(0.3f, 0.34f, 0.2f), 0.7f);
+			Ref<Material> paint = jeep_paint();
 			part(m, Vector3(1.9f, 0.55f, 4.1f), Vector3(0, 0.85f, 0), paint);              // tub
 			part(m, Vector3(1.8f, 0.35f, 1.3f), Vector3(0, 1.25f, 1.35f), paint);          // bonnet
 			part(m, Vector3(1.7f, 0.6f, 0.06f), Vector3(0, 1.6f, 0.65f), glass);           // windscreen
@@ -226,7 +277,12 @@ void Vehicles::build(Vehicle &v) {
 			part(m, Vector3(0.6f, 0.4f, 0.6f), Vector3(-0.45f, 1.25f, -0.1f), dark);
 			part(m, Vector3(0.3f, 0.16f, 0.05f), Vector3(0.6f, 1.1f, 2.05f), lamp);
 			part(m, Vector3(0.3f, 0.16f, 0.05f), Vector3(-0.6f, 1.1f, 2.05f), lamp);
-			part(m, Vector3(0.7f, 0.7f, 0.25f), Vector3(0, 1.05f, -2.15f), dark);          // spare wheel
+			if (Node3D *spare = props::make(Prop::Tyre, 1.15f)) {                           // spare wheel
+				spare->set_position(Vector3(0, 1.08f, -2.18f));
+				m->add_child(spare);
+			} else {
+				part(m, Vector3(0.7f, 0.7f, 0.25f), Vector3(0, 1.05f, -2.15f), dark);
+			}
 			float z[2] = { 1.35f, -1.35f };
 			for (int i = 0; i < 2; i++) {
 				for (int sx = -1; sx <= 1; sx += 2) {
@@ -316,7 +372,7 @@ void Vehicles::detail(Vehicle &v) {
 	float front = s.half_length;
 	switch (v.kind) {
 		case VehicleKind::Jeep: {
-			Ref<Material> paint = Materials::solid(Color(0.27f, 0.31f, 0.18f), 0.75f);
+			Ref<Material> paint = jeep_paint();
 			Ref<Material> can = Materials::solid(Color(0.2f, 0.25f, 0.14f), 0.6f);
 			for (int sx = -1; sx <= 1; sx += 2) {
 				for (int fz = -1; fz <= 1; fz += 2) {
@@ -327,7 +383,13 @@ void Vehicles::detail(Vehicle &v) {
 				part(m, Vector3(0.05f, 0.05f, 0.32f), Vector3(sx * 0.95f, 1.5f, 0.78f), dark);              // mirror arm
 				part(m, Vector3(0.2f, 0.14f, 0.04f), Vector3(sx * 1.06f, 1.55f, 0.66f), mirror);           // mirror
 				part(m, Vector3(0.18f, 0.12f, 0.04f), Vector3(sx * 0.72f, 0.98f, -2.07f), v.tail_dim);     // tail light
-				part(m, Vector3(0.2f, 0.42f, 0.32f), Vector3(sx * 0.62f, 1.14f, -2.24f), can);             // jerry can
+				if (Node3D *jc = props::make(Prop::Jerrycan, 0.9f)) {                                       // jerry can
+					jc->set_position(Vector3(sx * 0.62f, 0.93f, -2.24f));
+					jc->set_rotation(Vector3(0, 1.5708f, 0));
+					m->add_child(jc);
+				} else {
+					part(m, Vector3(0.2f, 0.42f, 0.32f), Vector3(sx * 0.62f, 1.14f, -2.24f), can);
+				}
 				part(m, Vector3(0.06f, 0.6f, 0.06f), Vector3(sx * 0.87f, 1.6f, 0.65f), dark);              // windscreen frame
 			}
 			part(m, Vector3(1.16f, 0.36f, 0.04f), Vector3(0, 1.2f, 2.04f), dark);                          // grille
@@ -349,6 +411,14 @@ void Vehicles::detail(Vehicle &v) {
 			part(m, Vector3(0.05f, 0.05f, 0.4f), Vector3(0.45f, 1.42f, 0.55f), dark)->set_rotation(Vector3(-0.5f, 0, 0));
 			exhaust_at = Vector3(-0.62f, 0.6f, -2.12f);
 			cyl(m, 0.05f, 0.35f, exhaust_at, dark, true);
+			// Ammunition for the mounted gun, on the floor behind the seats.
+			for (int i = 0; i < 2; i++) {
+				if (Node3D *ab = props::make(Prop::AmmoBox, 1.3f)) {
+					ab->set_position(Vector3(0.55f - i * 0.15f, 1.12f, -1.05f - i * 0.02f));
+					ab->set_rotation(Vector3(0, 0.1f * float(i), 0));
+					m->add_child(ab);
+				}
+			}
 			break;
 		}
 		case VehicleKind::Bike: {
@@ -380,7 +450,26 @@ void Vehicles::detail(Vehicle &v) {
 			for (int i = -4; i <= 4; i++) part(m, Vector3(0.05f, 0.5f, 0.05f), Vector3(i * 0.15f, 1.35f, 3.02f), paint);
 			part(m, Vector3(0.9f, 0.14f, 0.9f), Vector3(0, 2.57f, -1.7f), paint);                    // hatch
 			part(m, Vector3(0.5f, 0.12f, 0.5f), Vector3(0, 2.66f, -1.7f), dark);
-			cyl(m, 0.5f, 0.32f, Vector3(0, 1.85f, -3.18f), rubber, true);                            // spare wheel
+			if (Node3D *spare = props::make(Prop::Tyre, 1.65f)) {                                    // spare wheel
+				spare->set_position(Vector3(0, 1.85f, -3.2f));
+				m->add_child(spare);
+			} else {
+				cyl(m, 0.5f, 0.32f, Vector3(0, 1.85f, -3.18f), rubber, true);
+			}
+			// Jerry cans on the flanks and ammunition boxes on the roof.
+			for (int sx = -1; sx <= 1; sx += 2) {
+				for (int i = 0; i < 2; i++) {
+					if (Node3D *jc = props::make(Prop::Jerrycan)) {
+						jc->set_position(Vector3(sx * 1.34f, 1.05f, -2.3f + i * 0.42f));
+						jc->set_rotation(Vector3(0, 1.5708f, 0));
+						m->add_child(jc);
+					}
+				}
+				if (Node3D *ab = props::make(Prop::AmmoBox, 1.4f)) {
+					ab->set_position(Vector3(sx * 0.75f, 2.5f, -2.2f));
+					m->add_child(ab);
+				}
+			}
 			cyl(m, 0.08f, 1.5f, Vector3(1.2f, 2.35f, 1.15f), dark, false);                           // exhaust stack
 			exhaust_at = Vector3(1.2f, 3.1f, 1.15f);
 			break;
